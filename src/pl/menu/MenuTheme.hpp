@@ -13,6 +13,7 @@
  * allocation. Nothing here draws; it is a token table plus the one `ApplyStyle` call.
  */
 
+#include <cstddef>
 #include <cstdint>
 
 #include "imgui.h"
@@ -63,6 +64,19 @@ Fonts &GetFonts();
  * build with no font assets still shows a legible menu. Must run before the atlas is first built.
  */
 bool AddFont(FontRole role, const void *data, int size, float pixelSize);
+
+/**
+ * Applies every face registered before an ImGui context existed.
+ *
+ * <p>{@link AddFont} parks a registration it cannot apply yet (the launcher registers the menu's
+ * fonts from the game activity, the context is created on the first rendered frame) and this
+ * replays it. {@code InitImGui} calls it immediately after creating the context, which is still
+ * before the atlas is built. Safe to call at any time: without a context it does nothing.
+ */
+void ApplyPendingFonts();
+
+/** How many registrations are waiting for a context. For the host test and diagnostics. */
+std::size_t PendingFontCount();
 
 /** Loads every role from files under {@code assetDir}; used by the host test, not on device. */
 Fonts LoadFonts(const char *assetDir);

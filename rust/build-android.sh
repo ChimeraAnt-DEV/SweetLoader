@@ -8,7 +8,7 @@ set -u
 
 here="$(cd "$(dirname "$0")" && pwd)"
 NDK="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-/tmp/android-ndk-r27c}}"
-API="${ANDROID_API_LEVEL:-24}"
+API="${ANDROID_API_LEVEL:-28}"
 
 toolchain="$(ls -d "$NDK"/toolchains/llvm/prebuilt/* 2>/dev/null | head -1)"
 if [ -z "$toolchain" ]; then

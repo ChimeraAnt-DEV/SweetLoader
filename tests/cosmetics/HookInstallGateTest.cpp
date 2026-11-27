@@ -9,9 +9,11 @@
  * pending, or install the detour twice.
  */
 
+#include <atomic>
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
+#include <thread>
 
 #include "pl/runtime/HookInstallGate.hpp"
 
@@ -175,6 +177,37 @@ int main() {
            "a live probe with a present is satisfied");
     expect(pl::runtime::RuntimeProbeSatisfied(/*presentProbeLive=*/false, 0) == true,
            "an unavailable probe does not block the install");
+  }
+
+  // The gate is shared without a lock: ArmGameHookInstall/start() and defer() run on the enable
+  // thread while tick() runs on the game thread. The fields are atomic, so this case is the
+  // data-race check under ThreadSanitizer and, without it, proves the gate stays consistent and
+  // never traps while both threads hammer it.
+  {
+    HookInstallGate gate;
+    gate.start(0);
+    std::atomic<bool> stop{false};
+    std::thread armer([&] {
+      for (int i = 0; i < 2000; ++i) {
+        if ((i % 11) == 0) {
+          gate.start(static_cast<long long>(i) * 16);
+        } else {
+          gate.defer(static_cast<long long>(i) * 16);
+        }
+      }
+      stop.store(true, std::memory_order_release);
+    });
+    long long now = 0;
+    while (!stop.load(std::memory_order_acquire)) {
+      const InstallDecision d = gate.tick(now, /*runtimeUp=*/true);
+      expect(d == InstallDecision::Wait || d == InstallDecision::Install ||
+                 d == InstallDecision::GiveUp,
+             "a tick concurrent with a re-arm returns a valid decision");
+      now += 16;
+    }
+    armer.join();
+    expect(gate.frameTicks() >= 0, "frame ticks stay non-negative under contention");
+    expect(gate.deferredCount() >= 1, "concurrent deferrals are counted");
   }
 
   std::printf("HookInstallGateTest: %d checks passed\n", checks);

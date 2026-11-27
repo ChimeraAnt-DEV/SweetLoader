@@ -33,9 +33,11 @@ std::atomic<const char *> g_symbol{""};
 // the one every driver has, so it is the fallback rather than the other way round.
 void *ResolveSwapSymbol(const char **outName) {
   void *handle = nullptr;
+  // RTLD_NOLOAD only: libEGL is already mapped by the engine, and this library must never pull a
+  // new native library into the process (SweetLoader's AGENTS.md rule). The old RTLD_NOW fallback
+  // would dlopen it fresh if it were not loaded, which changes the module the game uses.
   for (const char *name : {"libEGL.so", "libEGL.so.1"}) {
     handle = dlopen(name, RTLD_NOW | RTLD_NOLOAD);
-    if (!handle) handle = dlopen(name, RTLD_NOW);
     if (handle) break;
   }
   if (handle == nullptr) return nullptr;
