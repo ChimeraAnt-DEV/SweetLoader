@@ -1,3 +1,4 @@
+#include <dlfcn.h>
 #include <jni.h>
 
 #include <filesystem>
@@ -61,6 +62,22 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
   return JNI_VERSION_1_4;
 }
 
+JNIEXPORT jstring JNICALL
+Java_org_chimeramc_client_preloader_NativeMapper_nativeDlopenGlobal(
+    JNIEnv *env, jclass clazz, jstring absolutePath) {
+  (void)clazz;
+  const char *path = env->GetStringUTFChars(absolutePath, nullptr);
+  if (!path) return env->NewStringUTF("library path unavailable");
+  void *handle = dlopen(path, RTLD_NOW | RTLD_GLOBAL);
+  std::string error;
+  if (!handle) {
+    const char *reason = dlerror();
+    error = reason ? reason : "dlopen failed without a reason";
+  }
+  env->ReleaseStringUTFChars(absolutePath, path);
+  return handle ? nullptr : env->NewStringUTF(error.c_str());
+}
+
 JNIEXPORT jboolean JNICALL
 Java_org_chimeramc_client_core_mods_ModManager_nativeLoadMod__Ljava_lang_String_2Lorg_chimeramc_client_core_mods_Mod_2(
     JNIEnv *env, jclass clazz, jstring libPath, jobject modObj) {
@@ -111,15 +128,17 @@ Java_org_chimeramc_client_core_mods_ModManager_nativeIsGameHookInstallPending(
 }
 
 // The deferred-install state for the diagnostics report: 0 not armed, 1 armed/waiting, 2 resolved,
-// packed with the frame ticks the gate observed so "gave up" is distinguishable from "installed".
+// packed with the frame ticks the gate observed so "gave up" is distinguishable from "installed",
+// and a third slot saying whether an install attempt has begun at all.
 JNIEXPORT jintArray JNICALL
 Java_org_chimeramc_client_core_mods_ModManager_nativeGameHookInstallState(JNIEnv *env, jclass) {
-  jint values[2];
+  jint values[3];
   values[0] = pl::runtime::GameHookInstallState();
   values[1] = pl::runtime::GameHookInstallFrameTicks();
-  jintArray out = env->NewIntArray(2);
+  values[2] = pl::runtime::GameHookInstallAttempted() ? 1 : 0;
+  jintArray out = env->NewIntArray(3);
   if (out == nullptr) return nullptr;
-  env->SetIntArrayRegion(out, 0, 2, values);
+  env->SetIntArrayRegion(out, 0, 3, values);
   return out;
 }
 

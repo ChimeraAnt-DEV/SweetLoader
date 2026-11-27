@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -29,7 +30,29 @@ std::atomic_bool g_isPauseMenuOpen{false};
 std::atomic_bool g_isHudScreenOpen{false};
 std::atomic_bool g_isShowingMenu{false};
 std::atomic_bool g_forceGlobalModMenu{false};
-std::once_flag g_gameHooksOnce;
+// The install body used to be a std::call_once. It now runs under a mutex with an explicit
+// "completed" flag: the body can return early while the background signature scan is still running,
+// and a consumed call_once would have made that early return permanent.
+std::mutex g_installMutex;
+bool g_installDone = false;
+std::atomic_bool g_installAttempted{false};
+
+// Hook sites resolved on a worker thread. The signature scan walks the executable regions of
+// libminecraftpe.so (hundreds of megabytes) and the RTTI/vtable lookups walk type tables; doing that
+// inside the frame tick hitched the first rendered frame for seconds. The scan is read-only, so it
+// is safe off the game thread; only the code patch stays on the tick.
+struct ResolvedHookSites {
+  bool ready = false;
+  uintptr_t pauseDtor = 0;
+  uintptr_t pauseOpen = 0;
+  uintptr_t hudDtor = 0;
+  uintptr_t hudOpen = 0;
+  uintptr_t isShowingMenu = 0;
+  std::size_t playerRenderVtableIndex = 0;
+};
+std::mutex g_resolveMutex;
+ResolvedHookSites g_resolvedSites;
+std::atomic_bool g_resolveStarted{false};
 std::once_flag g_armOnce;
 
 // The deferred-install gate. Armed at sweetloader init; ticked from the game's frame pump. Guarded by
@@ -103,6 +126,63 @@ uintptr_t ResolveResult(
   return it == results.end() ? 0 : it->second;
 }
 
+void StartHookSiteResolution();
+
+// Resolves every hook site. Pure reads: no hook is installed here, so it can run on a worker while
+// the game thread renders. On success the sites are published under g_resolveMutex and marked ready;
+// if the rules have not been delivered yet nothing is published, so a later attempt can retry.
+void ResolveHookSitesOnWorker() {
+  auto signatures = LoadConfiguredGameHookSignatures();
+  if (!signatures) {
+    sweetLoaderLogger.info(
+        "SweetLoader hook signature scan deferred: the signature rules are not loaded yet");
+    g_resolveStarted.store(false, std::memory_order_release);
+    return;
+  }
+
+  ResolvedHookSites sites;
+  sites.playerRenderVtableIndex = signatures->playerRenderVtableIndex.value_or(0);
+
+  std::vector<std::string> requestedSignatures{
+      signatures->pauseMenuDtor, signatures->pauseMenuOpen,
+      signatures->hudScreenDtor, signatures->hudScreenOpen};
+  if (!signatures->isShowingMenu.empty()) {
+    requestedSignatures.push_back(signatures->isShowingMenu);
+  }
+  const auto results = pl::memory::resolveSignatures(
+      requestedSignatures, "libminecraftpe.so");
+
+  sites.pauseDtor = ResolveResult(results, signatures->pauseMenuDtor);
+  sites.pauseOpen = ResolveResult(results, signatures->pauseMenuOpen);
+  sites.hudDtor = ResolveResult(results, signatures->hudScreenDtor);
+  sites.hudOpen = ResolveResult(results, signatures->hudScreenOpen);
+  if (signatures->isShowingMenuVtableIndex) {
+    sites.isShowingMenu = pl::memory::resolveVtableFunction(
+        "14ClientInstance", *signatures->isShowingMenuVtableIndex,
+        "libminecraftpe.so");
+  } else if (!signatures->isShowingMenu.empty()) {
+    sites.isShowingMenu = ResolveResult(results, signatures->isShowingMenu);
+  }
+  sites.ready = true;
+
+  {
+    std::lock_guard<std::mutex> lock(g_resolveMutex);
+    g_resolvedSites = sites;
+  }
+  sweetLoaderLogger.info(
+      "SweetLoader hook signature scan finished (pause/HUD targets resolved: {}/5)",
+      static_cast<int>(sites.pauseDtor != 0) + static_cast<int>(sites.pauseOpen != 0) +
+          static_cast<int>(sites.hudDtor != 0) + static_cast<int>(sites.hudOpen != 0) +
+          static_cast<int>(sites.isShowingMenu != 0));
+}
+
+void StartHookSiteResolution() {
+  bool expected = false;
+  if (g_resolveStarted.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+    std::thread(ResolveHookSitesOnWorker).detach();
+  }
+}
+
 bool InstallHook(uintptr_t target, pl::memory::FuncPtr detour,
                  pl::memory::FuncPtr *original,
                  const char *name) {
@@ -160,10 +240,10 @@ void ConfigureGameHooks(std::string rulesPath, std::string minecraftVersion) {
 }
 
 void InitGameHooks() {
-  // Rules gate BEFORE the once, deliberately: if the launcher has not delivered the signature
+  // Rules gate BEFORE the install, deliberately: if the launcher has not delivered the signature
   // rules yet (the library was loaded after the rules call, a stale build, or a different
-  // process), install nothing AND do not consume the once. A later PumpGameHookInstall after
-  // delivery then gets a clean attempt instead of permanently skipping cosmetics for the session.
+  // process), install nothing AND do not mark the attempt complete. A later PumpGameHookInstall
+  // after delivery then gets a clean attempt instead of permanently skipping cosmetics.
   if (!GameHookRulesConfigured()) {
     sweetLoaderLogger.warn(
         "SweetLoader signature rules were not delivered; deferring hook install (will retry "
@@ -171,116 +251,116 @@ void InitGameHooks() {
     return;
   }
 
-  std::call_once(g_gameHooksOnce, [] {
+  std::lock_guard<std::mutex> installLock(g_installMutex);
+  if (g_installDone) return;
+  // Truthful diagnostics: the install has been *attempted* from here on, even if resolution then
+  // bails. It is only "resolved" once a terminal decision has been reached.
+  g_installAttempted.store(true, std::memory_order_release);
+  g_forceGlobalModMenu.store(false, std::memory_order_relaxed);
+
+  // The local-player feed is independent of the pause/HUD hooks and is useful on
+  // its own (the voice nametag icons), so it is installed even when the overlay
+  // hooks below cannot be resolved.
+  InitLocalPlayerSource();
+
+  ResolvedHookSites sites;
+  {
+    std::lock_guard<std::mutex> resolveLock(g_resolveMutex);
+    sites = g_resolvedSites;
+  }
+  if (!sites.ready) {
+    // The background scan has not finished (or the rules arrived after it ran). Leave the install
+    // unresolved so the gate schedules another attempt; the next tick retries the scan.
+    sweetLoaderLogger.info(
+        "SweetLoader hook install waiting for the background signature scan");
+    StartHookSiteResolution();
+    return;
+  }
+
+  // The player-render feed is independent of the overlay hooks: the native cosmetics path
+  // uses it to know the renderer is live and to drive its physics off a real render tick. It
+  // is fail-closed, so a build where the slot does not resolve simply keeps the pack path.
+  InitPlayerRenderSource(sites.playerRenderVtableIndex);
+
+  // The true frame boundary, from the engine's present call (audit item 111). Installed before the
+  // cosmetics hook so the frame clock it feeds is live as soon as the renderer is. Fail-closed: a
+  // Vulkan-only build with no libEGL present call keeps the inferred frame clock.
+  pl::runtime::InstallSwapFrameBoundary();
+
+  // The native cosmetics render interception (Task 2). It hooks the same LivePlayerRenderer slot
+  // the render feed above uses, which is why the hook backend chains: the two detours both run,
+  // in install order. Ownership is fail-closed, so a build outside the verified range keeps the
+  // resource-pack path.
+  pl::cosmetics::InitNativeCosmeticRenderHook(sites.playerRenderVtableIndex);
+
+  // The native cosmetics seams (skin/cape retrieval and the texture binder). Like the render
+  // feed they are fail-closed: a build whose slot does not resolve keeps the resource-pack path.
+  InitCosmeticsHooks(0, 0, 0);
+
+  if (!sites.pauseDtor || !sites.pauseOpen || !sites.hudDtor || !sites.hudOpen ||
+      !sites.isShowingMenu) {
+    sweetLoaderLogger.warn(
+        "SweetLoader runtime data is incomplete; game-only overlays remain hidden");
+    g_installDone = true;
     g_installResolved.store(true, std::memory_order_release);
-    g_forceGlobalModMenu.store(false, std::memory_order_relaxed);
+    return;
+  }
 
-    // The local-player feed is independent of the pause/HUD hooks and is useful on
-    // its own (the voice nametag icons), so it is installed even when the overlay
-    // hooks below cannot be resolved.
-    InitLocalPlayerSource();
-    auto signatures = LoadConfiguredGameHookSignatures();
-    if (!signatures) {
-      return;
-    }
+  // Install the overlay hooks as one atomic batch: abort on the first failure, roll
+  // back the hooks already installed, and never leave the process half-patched.
+  const std::vector<PendingHook> overlayHooks{
+      {sites.pauseDtor, (pl::memory::FuncPtr)hook_PauseMenuDtor,
+       (pl::memory::FuncPtr *)&orig_PauseMenuDtor, "PauseMenuDtor"},
+      {sites.pauseOpen, (pl::memory::FuncPtr)hook_PauseMenuOpen,
+       (pl::memory::FuncPtr *)&orig_PauseMenuOpen, "PauseMenuOpen"},
+      {sites.hudDtor, (pl::memory::FuncPtr)hook_HudScreenDtor,
+       (pl::memory::FuncPtr *)&orig_HudScreenDtor, "HudScreenDtor"},
+      {sites.hudOpen, (pl::memory::FuncPtr)hook_HudScreenOpen,
+       (pl::memory::FuncPtr *)&orig_HudScreenOpen, "HudScreenOpen"},
+      {sites.isShowingMenu, (pl::memory::FuncPtr)hook_isShowingMenu,
+       (pl::memory::FuncPtr *)&orig_isShowingMenu, "isShowingMenu"},
+  };
 
-    // The player-render feed is independent of the overlay hooks: the native cosmetics path
-    // uses it to know the renderer is live and to drive its physics off a real render tick. It
-    // is fail-closed, so a build where the slot does not resolve simply keeps the pack path.
-    InitPlayerRenderSource(signatures->playerRenderVtableIndex.value_or(0));
-
-    // The true frame boundary, from the engine's present call (audit item 111). Installed before the
-    // cosmetics hook so the frame clock it feeds is live as soon as the renderer is. Fail-closed: a
-    // Vulkan-only build with no libEGL present call keeps the inferred frame clock.
-    pl::runtime::InstallSwapFrameBoundary();
-
-    // The native cosmetics render interception (Task 2). It hooks the same LivePlayerRenderer slot
-    // the render feed above uses, which is why the hook backend chains: the two detours both run,
-    // in install order. Ownership is fail-closed, so a build outside the verified range keeps the
-    // resource-pack path.
-    pl::cosmetics::InitNativeCosmeticRenderHook(
-        signatures->playerRenderVtableIndex.value_or(0));
-
-    // The native cosmetics seams (skin/cape retrieval and the texture binder). Like the render
-    // feed they are fail-closed: a build whose slot does not resolve keeps the resource-pack path.
-    InitCosmeticsHooks(0, 0, 0);
-
-    std::vector<std::string> requestedSignatures{
-        signatures->pauseMenuDtor, signatures->pauseMenuOpen,
-        signatures->hudScreenDtor, signatures->hudScreenOpen};
-    if (!signatures->isShowingMenu.empty()) {
-      requestedSignatures.push_back(signatures->isShowingMenu);
-    }
-    auto results = pl::memory::resolveSignatures(
-        requestedSignatures, "libminecraftpe.so");
-
-    uintptr_t pauseDtor = ResolveResult(results, signatures->pauseMenuDtor);
-    uintptr_t pauseOpen = ResolveResult(results, signatures->pauseMenuOpen);
-    uintptr_t hudDtor = ResolveResult(results, signatures->hudScreenDtor);
-    uintptr_t hudOpen = ResolveResult(results, signatures->hudScreenOpen);
-    uintptr_t isShowingMenuAddr = 0;
-    if (signatures->isShowingMenuVtableIndex) {
-      isShowingMenuAddr = pl::memory::resolveVtableFunction(
-          "14ClientInstance", *signatures->isShowingMenuVtableIndex,
-          "libminecraftpe.so");
-    } else if (!signatures->isShowingMenu.empty()) {
-      isShowingMenuAddr = ResolveResult(results, signatures->isShowingMenu);
-    }
-
-    if (!pauseDtor || !pauseOpen || !hudDtor || !hudOpen ||
-        !isShowingMenuAddr) {
-      sweetLoaderLogger.warn(
-          "SweetLoader runtime data is incomplete; game-only overlays remain hidden");
-      return;
-    }
-
-    // Install the overlay hooks as one atomic batch: abort on the first failure, roll
-    // back the hooks already installed, and never leave the process half-patched.
-    const std::vector<PendingHook> overlayHooks{
-        {pauseDtor, (pl::memory::FuncPtr)hook_PauseMenuDtor,
-         (pl::memory::FuncPtr *)&orig_PauseMenuDtor, "PauseMenuDtor"},
-        {pauseOpen, (pl::memory::FuncPtr)hook_PauseMenuOpen,
-         (pl::memory::FuncPtr *)&orig_PauseMenuOpen, "PauseMenuOpen"},
-        {hudDtor, (pl::memory::FuncPtr)hook_HudScreenDtor,
-         (pl::memory::FuncPtr *)&orig_HudScreenDtor, "HudScreenDtor"},
-        {hudOpen, (pl::memory::FuncPtr)hook_HudScreenOpen,
-         (pl::memory::FuncPtr *)&orig_HudScreenOpen, "HudScreenOpen"},
-        {isShowingMenuAddr, (pl::memory::FuncPtr)hook_isShowingMenu,
-         (pl::memory::FuncPtr *)&orig_isShowingMenu, "isShowingMenu"},
-    };
-
-    // Round-trip every resolved site once, before the real install. The targets are
-    // untouched at this point, so the round-trip tests the original code rather than chaining a
-    // detour onto one already installed. The result is cached for the diagnostics report.
-    CacheHookSelfTest({
-        {"LivePlayerRenderer::render", PlayerRenderHookTarget(), nullptr, nullptr,
-         "libminecraftpe.so"},
-        {"ClientInstance::getLocalPlayer", LocalPlayerHookTarget(), nullptr, nullptr,
-         "libminecraftpe.so"},
-        {"PauseMenuDtor", pauseDtor, nullptr, nullptr, "libminecraftpe.so"},
-        {"PauseMenuOpen", pauseOpen, nullptr, nullptr, "libminecraftpe.so"},
-        {"HudScreenDtor", hudDtor, nullptr, nullptr, "libminecraftpe.so"},
-        {"HudScreenOpen", hudOpen, nullptr, nullptr, "libminecraftpe.so"},
-        {"isShowingMenu", isShowingMenuAddr, nullptr, nullptr, "libminecraftpe.so"},
-    });
-
-    if (!InstallHookBatch(overlayHooks)) {
-      sweetLoaderLogger.warn(
-          "SweetLoader runtime hooks are incomplete; game-only overlays remain hidden");
-      return;
-    }
-
-    g_overlayHooksInstalled.store(true, std::memory_order_relaxed);
-    sweetLoaderLogger.info("SweetLoader runtime hooks installed (5/5)");
+  // Round-trip every resolved site once, before the real install. The targets are
+  // untouched at this point, so the round-trip tests the original code rather than chaining a
+  // detour onto one already installed. The result is cached for the diagnostics report.
+  CacheHookSelfTest({
+      {"LivePlayerRenderer::render", PlayerRenderHookTarget(), nullptr, nullptr,
+       "libminecraftpe.so"},
+      {"ClientInstance::getLocalPlayer", LocalPlayerHookTarget(), nullptr, nullptr,
+       "libminecraftpe.so"},
+      {"PauseMenuDtor", sites.pauseDtor, nullptr, nullptr, "libminecraftpe.so"},
+      {"PauseMenuOpen", sites.pauseOpen, nullptr, nullptr, "libminecraftpe.so"},
+      {"HudScreenDtor", sites.hudDtor, nullptr, nullptr, "libminecraftpe.so"},
+      {"HudScreenOpen", sites.hudOpen, nullptr, nullptr, "libminecraftpe.so"},
+      {"isShowingMenu", sites.isShowingMenu, nullptr, nullptr, "libminecraftpe.so"},
   });
+
+  if (!InstallHookBatch(overlayHooks)) {
+    sweetLoaderLogger.warn(
+        "SweetLoader runtime hooks are incomplete; game-only overlays remain hidden");
+    g_installDone = true;
+    g_installResolved.store(true, std::memory_order_release);
+    return;
+  }
+
+  g_overlayHooksInstalled.store(true, std::memory_order_relaxed);
+  g_installDone = true;
+  g_installResolved.store(true, std::memory_order_release);
+  sweetLoaderLogger.info("SweetLoader runtime hooks installed (5/5)");
 }
 
 void ArmGameHookInstall() {
   std::call_once(g_armOnce, [] {
     g_installGate.start(MonotonicMs());
     g_installArmed.store(true, std::memory_order_release);
+    // Resolve the hook sites now, off the game thread, so the frame that finally triggers the
+    // install only has to patch. The scan is read-only and the module is already mapped by the time
+    // the enable entry runs.
+    StartHookSiteResolution();
     sweetLoaderLogger.info(
-        "SweetLoader hook install armed; deferring until the game runtime is up");
+        "SweetLoader hook install armed; resolving signatures in the background until the game "
+        "runtime is up");
   });
 }
 
@@ -385,6 +465,10 @@ bool GameHookInstallPending() {
 int GameHookInstallState() {
   if (!g_installArmed.load(std::memory_order_acquire)) return 0;
   return g_installResolved.load(std::memory_order_acquire) ? 2 : 1;
+}
+
+bool GameHookInstallAttempted() {
+  return g_installAttempted.load(std::memory_order_acquire);
 }
 
 int GameHookInstallFrameTicks() { return g_installGate.frameTicks(); }

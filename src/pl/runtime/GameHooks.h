@@ -34,9 +34,19 @@ bool GameHookInstallPending();
  * @brief The deferred install's state: 0 not armed, 1 armed and waiting, 2 resolved.
  *
  * A single int for the diagnostics report, so "the install never ran" is distinguishable from
- * "it ran and gave up".
+ * "it ran and gave up". "Resolved" is set only once the install body has reached a terminal
+ * decision; it is not set when the body merely starts.
  */
 int GameHookInstallState();
+
+/**
+ * @brief Whether an install attempt has begun.
+ *
+ * Distinct from {@link GameHookInstallState}: a state of 1 with this true means the install ran and
+ * could not resolve its targets, while a state of 1 with this false means it has not run yet. The
+ * diagnostics report needs both to avoid blaming the runtime for a scan that never started.
+ */
+bool GameHookInstallAttempted();
 
 /** Frame ticks the install gate observed before deciding (diagnostics). */
 int GameHookInstallFrameTicks();

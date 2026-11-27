@@ -30,6 +30,7 @@
  * produces enough frames still settles.
  */
 
+#include <atomic>
 #include <cstdint>
 
 namespace pl::runtime {
@@ -87,16 +88,22 @@ public:
     /** Never defer more than this many times; a runtime that never delivers rules must settle. */
     static constexpr int kMaxDefers = 8;
 
-    /** Arms the gate. {@code nowMs} is a monotonic millisecond timestamp. */
+    /**
+     * Arms the gate. {@code nowMs} is a monotonic millisecond timestamp.
+     *
+     * <p>Called from the enable thread while {@link #tick} runs on the game thread, so every field
+     * is atomic: the two threads share this object without a lock, and a plain {@code bool} here was
+     * a data race.
+     */
     void start(long long nowMs) {
-        startedMs_ = nowMs;
-        frameTicks_ = 0;
-        deferredCount_ = 0;
-        resolved_ = false;
+        startedMs_.store(nowMs, std::memory_order_relaxed);
+        frameTicks_.store(0, std::memory_order_relaxed);
+        deferredCount_.store(0, std::memory_order_relaxed);
+        resolved_.store(false, std::memory_order_relaxed);
     }
 
     /** @return true once the gate has produced a decision and will never produce another. */
-    bool isResolved() const { return resolved_; }
+    bool isResolved() const { return resolved_.load(std::memory_order_acquire); }
 
     /**
      * Re-arms after a deferred install.
@@ -112,16 +119,16 @@ public:
      * @return the number of deferred re-arms so far
      */
     int defer(long long nowMs) {
-        startedMs_ = nowMs;
-        resolved_ = false;
-        return ++deferredCount_;
+        startedMs_.store(nowMs, std::memory_order_relaxed);
+        resolved_.store(false, std::memory_order_relaxed);
+        return deferredCount_.fetch_add(1, std::memory_order_relaxed) + 1;
     }
 
     /** How many times the install was deferred and re-armed. */
-    int deferredCount() const { return deferredCount_; }
+    int deferredCount() const { return deferredCount_.load(std::memory_order_relaxed); }
 
     /** The number of frame ticks observed so far (diagnostics). */
-    int frameTicks() const { return frameTicks_; }
+    int frameTicks() const { return frameTicks_.load(std::memory_order_relaxed); }
 
     /**
      * Advances one frame and returns the decision. A resolved gate always returns Wait.
@@ -132,17 +139,17 @@ public:
      * forever). The one-argument overload keeps the old behaviour for a caller with no probe.
      */
     InstallDecision tick(long long nowMs, bool runtimeUp) {
-        if (resolved_) return InstallDecision::Wait;
-        ++frameTicks_;
-        if (frameTicks_ >= kMinFrameTicks && runtimeUp) {
-            resolved_ = true;
+        if (resolved_.load(std::memory_order_acquire)) return InstallDecision::Wait;
+        const int ticks = frameTicks_.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (ticks >= kMinFrameTicks && runtimeUp) {
+            resolved_.store(true, std::memory_order_release);
             return InstallDecision::Install;
         }
         // Check the deadline even while the frame grace is still running: a runtime that never
         // delivers enough frames (or never satisfies the probe) must still settle rather than pend
         // forever.
-        if (nowMs - startedMs_ >= kGiveUpMs) {
-            resolved_ = true;
+        if (nowMs - startedMs_.load(std::memory_order_relaxed) >= kGiveUpMs) {
+            resolved_.store(true, std::memory_order_release);
             return InstallDecision::GiveUp;
         }
         return InstallDecision::Wait;
@@ -152,10 +159,10 @@ public:
     InstallDecision tick(long long nowMs) { return tick(nowMs, /*runtimeUp=*/true); }
 
 private:
-    long long startedMs_ = 0;
-    int frameTicks_ = 0;
-    int deferredCount_ = 0;
-    bool resolved_ = false;
+    std::atomic<long long> startedMs_{0};
+    std::atomic<int> frameTicks_{0};
+    std::atomic<int> deferredCount_{0};
+    std::atomic<bool> resolved_{false};
 };
 
 } // namespace pl::runtime
