@@ -122,6 +122,9 @@ bool InitImGui() {
   ImGuiIO &io = ImGui::GetIO();
   io.IniFilename = nullptr; // no imgui.ini on the game's storage
   io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+  // Faces the launcher registered from the activity, before this context existed. Applied here so
+  // they are in the atlas when the backend builds it, and never against a null context.
+  theme::ApplyPendingFonts();
   theme::ApplyStyle();
   if (!ImGui_ImplOpenGL3_Init(nullptr)) {
     sweetLoaderLogger.warn("Mod Menu: the GLES3 backend refused to initialise");

@@ -7,11 +7,31 @@
 
 #include <cstdio>
 #include <string>
+#include <vector>
 
 namespace pl::menu::theme {
 namespace {
 
 Fonts g_fonts;
+
+/**
+ * A face registered before the ImGui context existed.
+ *
+ * <p>The launcher pushes the menu's fonts from the game activity, which runs before the first frame
+ * creates the context. Touching `ImGui::GetIO()` then dereferences a null context and takes the
+ * whole game process down, so a registration that arrives early is parked here and replayed by
+ * {@link ApplyPendingFonts} once `InitImGui` has made a context.
+ */
+struct PendingFont {
+  FontRole role;
+  const unsigned char *data;
+  int size;
+  float pixelSize;
+};
+
+/** Session-lifetime copies of every registered face; ImGui reads them when it builds the atlas. */
+std::vector<std::vector<unsigned char>> g_fontStorage;
+std::vector<PendingFont> g_pendingFonts;
 
 /// The role a loaded pointer belongs to, so a later AddFont for the same role is a no-op.
 ImFont *&SlotFor(FontRole role) {
@@ -29,25 +49,57 @@ ImFont *&SlotFor(FontRole role) {
 
 Fonts &GetFonts() { return g_fonts; }
 
-bool AddFont(FontRole role, const void *data, int size, float pixelSize) {
-  if (data == nullptr || size <= 0) return false;
+namespace {
+
+/**
+ * Reads one face into its role. Requires a live ImGui context; every caller checks first.
+ *
+ * <p>The atlas is owned by the context, so adding a face after it has been built is undefined: the
+ * caller must do this before the first frame. A null result means the face could not be read, which
+ * is a soft failure — the widgets fall back to the default font.
+ */
+bool ApplyFont(FontRole role, const unsigned char *data, int size, float pixelSize) {
   ImGuiIO &io = ImGui::GetIO();
   if (io.Fonts == nullptr) return false;
-
-  // The atlas is owned by the ImGui context; adding a face after it has been built is undefined, so
-  // the caller must do this before the first frame. A null result means the face could not be read,
-  // which is a soft failure: the widgets fall back to the default font.
   ImFontConfig config;
-  config.FontDataOwnedByAtlas = false; // the caller keeps the bytes alive for the session
-  ImFont *font = io.Fonts->AddFontFromMemoryTTF(const_cast<void *>(data), size, pixelSize, &config);
+  config.FontDataOwnedByAtlas = false; // g_fontStorage owns the bytes for the session
+  ImFont *font = io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char *>(data), size, pixelSize,
+                                               &config);
   if (font == nullptr) return false;
   SlotFor(role) = font;
   if (role == FontRole::Body && io.FontDefault == nullptr) io.FontDefault = font;
   return true;
 }
 
+} // namespace
+
+bool AddFont(FontRole role, const void *data, int size, float pixelSize) {
+  if (data == nullptr || size <= 0) return false;
+  // Copy first: on device the caller's bytes are a JNI temporary that dies with the call, while
+  // ImGui reads the face when it builds the atlas.
+  const auto *bytes = static_cast<const unsigned char *>(data);
+  g_fontStorage.emplace_back(bytes, bytes + size);
+  const unsigned char *copy = g_fontStorage.back().data();
+  if (ImGui::GetCurrentContext() == nullptr) {
+    g_pendingFonts.push_back({role, copy, size, pixelSize});
+    return true;
+  }
+  return ApplyFont(role, copy, size, pixelSize);
+}
+
+void ApplyPendingFonts() {
+  if (g_pendingFonts.empty()) return;
+  if (ImGui::GetCurrentContext() == nullptr) return;
+  for (const PendingFont &pending : g_pendingFonts) {
+    ApplyFont(pending.role, pending.data, pending.size, pending.pixelSize);
+  }
+  g_pendingFonts.clear();
+}
+
+std::size_t PendingFontCount() { return g_pendingFonts.size(); }
+
 Fonts LoadFonts(const char *assetDir) {
-  if (assetDir == nullptr) return g_fonts;
+  if (assetDir == nullptr || ImGui::GetCurrentContext() == nullptr) return g_fonts;
   const std::string dir(assetDir);
   auto load = [&](const char *file, float px) {
     const std::string path = dir + "/" + file;
@@ -63,6 +115,7 @@ Fonts LoadFonts(const char *assetDir) {
 }
 
 void ApplyStyle() {
+  if (ImGui::GetCurrentContext() == nullptr) return;
   ImGuiStyle &s = ImGui::GetStyle();
   s.WindowRounding = 18;
   s.ChildRounding = 14;

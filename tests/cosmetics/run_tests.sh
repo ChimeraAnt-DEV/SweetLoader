@@ -152,6 +152,24 @@ compile_run NativeCosmeticDataTest \
 compile_run VersionCompareTest \
   "$here/VersionCompareTest.cpp"
 
+# The in-game Mod Menu's font registration. The launcher pushes the faces from the game activity,
+# before any frame has created the ImGui context, so a registration that touches ImGui there
+# dereferences a null context and takes the game process down (BETA7: fault 0x38 inside
+# libsweetloader.so, about a second after the graphics context was gained). Compiled by hand because
+# it links the vendored ImGui core rather than a single pure source file, and it is given a real face
+# because the atlas only reads the bytes when it builds.
+echo "== MenuThemeTest =="
+"$cxx" -std=c++20 -O1 -g -w -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS \
+  -I"$root/third_party/imgui" -I"$root/include" -I"$root/src" \
+  "$root/third_party/imgui/imgui.cpp" \
+  "$root/third_party/imgui/imgui_draw.cpp" \
+  "$root/third_party/imgui/imgui_tables.cpp" \
+  "$root/third_party/imgui/imgui_widgets.cpp" \
+  "$root/src/pl/menu/MenuTheme.cpp" \
+  "$here/MenuThemeTest.cpp" \
+  -o "$work/MenuThemeTest"
+"$work/MenuThemeTest" "$root/../../../../src/main/res/font/inter.ttf"
+
 # The in-game Mod Menu's filter rule: pure, and the one part of the Mods tab whose failure a
 # screenshot would not show (a module silently missing looks the same as one never registered).
 compile_run MenuFilterTest \
