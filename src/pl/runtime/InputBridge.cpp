@@ -134,14 +134,18 @@ bool DispatchKeyEvent(int keyCode, unsigned int unicodeChar, bool isKeyDown) {
 
 bool DispatchTextInput(std::string_view text) {
   bool consumed = false;
+  // A C callback receives (pointer, length) and may treat the pointer as a C string. A
+  // string_view is not NUL-terminated when it is a substring of a larger buffer, so hand it an
+  // owned, terminated copy; the C++ listeners reuse the same copy for their by-value event.
+  const std::string owned(text);
   g_textInputCallbacks.forEach([&](const SweetLoaderInput_OnTextInput_Fn &callback) {
     if (callback) {
-      consumed |= InvokeSafely([&] { return callback(text.data(), text.size()); }, "text");
+      consumed |= InvokeSafely([&] { return callback(owned.c_str(), owned.size()); }, "text");
     }
   });
   // The C++ callback API takes the event by value, so this is the one copy the text path needs;
   // the view itself is not copied on the way in.
-  const pl::input::TextInputEvent event{.text = std::string(text)};
+  const pl::input::TextInputEvent event{.text = owned};
   g_cppTextInputCallbacks.forEach([&](const pl::input::TextInputCallback &callback) {
     if (callback) {
       consumed |= InvokeSafely([&] { return callback(event); }, "textinput-cpp");

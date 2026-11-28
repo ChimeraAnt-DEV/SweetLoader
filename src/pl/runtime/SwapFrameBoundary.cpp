@@ -16,6 +16,7 @@
 #include <dlfcn.h>
 
 #include <atomic>
+#include <mutex>
 
 #include "pl/Logger.hpp"
 #include "pl/memory/Hook.hpp"
@@ -24,7 +25,7 @@
 namespace pl::runtime {
 namespace {
 
-std::atomic_bool g_installed{false};
+std::mutex g_installMutex;
 std::atomic_bool g_live{false};
 std::atomic<const char *> g_symbol{""};
 
@@ -46,18 +47,27 @@ void *ResolveSwapSymbol(const char **outName) {
     void *symbol = dlsym(handle, name);
     if (symbol != nullptr) {
       *outName = name;
+      // The engine keeps libEGL mapped for the whole session, so the address stays valid; the
+      // reference this lookup took is dropped here rather than leaked.
+      dlclose(handle);
       return symbol;
     }
   }
+  dlclose(handle);
   return nullptr;
 }
 
 } // namespace
 
 bool InstallSwapFrameBoundary() {
-  if (g_installed.exchange(true, std::memory_order_relaxed)) {
-    return g_live.load(std::memory_order_relaxed);
-  }
+  if (g_live.load(std::memory_order_acquire)) return true;
+
+  // Serialised, and a failure does not latch: the first call can run before the graphics backend
+  // has mapped libEGL (the Mod Menu installs this before the engine's first frame), and the frame
+  // pump retries until the symbol appears. Latching "attempted" here would mean a menu that never
+  // draws on a perfectly hookable build.
+  std::lock_guard<std::mutex> lock(g_installMutex);
+  if (g_live.load(std::memory_order_relaxed)) return true;
 
   const char *name = "";
   void *target = ResolveSwapSymbol(&name);

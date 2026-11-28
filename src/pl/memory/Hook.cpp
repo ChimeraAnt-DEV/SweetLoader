@@ -251,6 +251,12 @@ bool unhook(FuncPtr target, FuncPtr detour) {
   bool removed = false;
   for (auto eit = h->chain.begin(); eit != h->chain.end(); ++eit) {
     if (eit->detour == detour) {
+      // The caller keeps `original` and may still call through it after unhooking. Rebuild the
+      // chain first, then point that slot at the real target instead of leaving it on the detour
+      // that is about to be removed from the chain.
+      if (eit->originalFunc != nullptr) {
+        *eit->originalFunc = h->origin;
+      }
       h->chain.erase(eit);
       removed = true;
       break;

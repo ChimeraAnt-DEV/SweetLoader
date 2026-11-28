@@ -46,10 +46,12 @@ struct MenuModuleRow {
   std::vector<MenuConfigRow> configs;
 };
 
-/** The Mods tab's filter: the search text and the favourites-only toggle. */
+/** The Mods tab's filter: the search text, the favourites-only toggle and a group chip. */
 struct MenuFilter {
   std::string search;
   bool favoritesOnly = false;
+  /** Empty means "All"; otherwise a module matches only when its groupName equals this. */
+  std::string group;
 };
 
 /**

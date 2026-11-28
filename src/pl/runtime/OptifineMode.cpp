@@ -46,7 +46,14 @@ constexpr const char *kItemNames[] = {
  */
 void ApplyItem(int index, OptifineDecision decision) {
   OptifineItemState &state = gState.items[index];
-  state.tier2 = Tier2Flags()[index];
+  ItemHandler handler = nullptr;
+  {
+    // The tables are written by the registration path under its own mutex; reading them here
+    // without it raced that write.
+    std::lock_guard<std::mutex> registryLock(gRegistryMutex);
+    state.tier2 = Tier2Flags()[index];
+    handler = Registry()[index];
+  }
 
   switch (decision) {
   case OptifineDecision::Off:
@@ -64,7 +71,6 @@ void ApplyItem(int index, OptifineDecision decision) {
   }
 
   state.enabled = true;
-  ItemHandler handler = Registry()[index];
   if (handler == nullptr) {
     state.enabled = false;
     state.status = 2;

@@ -34,6 +34,8 @@ struct MenuState {
   MenuTab tab = MenuTab::Mods;
   int profile = 0;
   int category = 0;
+  /** The selected Mods-tab group chip; empty means "All". The Studio tab owns `category`. */
+  std::string group;
   char search[64] = {};
   bool favoritesOnly = false;
   int selectedModule = -1;

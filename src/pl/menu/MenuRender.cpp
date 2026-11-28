@@ -150,12 +150,11 @@ void ModuleSettingsPanel(ImVec2 o, ImVec2 display, MenuState &s, const MenuActio
   ImGui::PopItemWidth();
 
   Rule(a, 18, 520 - 18, b.y - 70);
-  static const Icon swapIcon = Icon::Swap;
-  at(24, 620 - 54);
-  if (ui::GlassButton("reset", "Reset defaults", {160, 36}, false, false, &swapIcon) &&
-      actions.onSetConfig) {
-    for (const MenuConfigRow &cfg : m.configs) actions.onSetConfig(m.stableKey, cfg.key, cfg.value);
-  }
+  // There is no default plumbed across the bridge (the row carries the current value only), so a
+  // "Reset defaults" button could only write each key back with the value it already had. The
+  // defaults live in the launcher, so the panel says that instead of offering a dead control.
+  ui::TextAt({a.x + 24, a.y + 620 - 54 + 13}, theme::GetFonts().body, theme::colour::Text3(),
+             "Defaults live in the launcher");
   at(520 - 164, 620 - 54);
   if (ui::PrimaryButton("done", "Done", {140, 36}, Tone::Green)) s.moduleSettingsOpen = false;
 }
@@ -176,10 +175,23 @@ void ModsTab(ImVec2 o, MenuState &s, const MenuActions &actions) {
   DL()->AddLine({o.x + 232, o.y + 78}, {o.x + 232, o.y + kSize.y - 24},
                 IM_COL32(255, 255, 255, 20));
 
-  static const char *cats[] = {"All", "New", "HUD", "Server", "Mechanic"};
+  // The chips are the groups the catalogue actually carries. The old fixed set ("New", "HUD",
+  // "Server", "Mechanic") matched no group name, so selecting one filtered nothing at all.
+  std::vector<std::string> groups;
+  for (const MenuModuleRow &m : s.modules) {
+    if (m.groupName.empty()) continue;
+    if (std::find(groups.begin(), groups.end(), m.groupName) != groups.end()) continue;
+    if (groups.size() >= 4) break;
+    groups.push_back(m.groupName);
+  }
   At(o, 256, 78);
-  for (int i = 0; i < 5; ++i) {
-    if (ui::Chip(cats[i], s.category == i)) s.category = i;
+  const bool allSelected = s.group.empty();
+  if (ui::Chip("All", allSelected)) s.group.clear();
+  ImGui::SameLine(0, 6);
+  for (const std::string &g : groups) {
+    std::string label = g.substr(0, g.find(' '));
+    if (label.size() > 9) label.resize(9);
+    if (ui::Chip(label.c_str(), s.group == g)) s.group = (s.group == g) ? std::string() : g;
     ImGui::SameLine(0, 6);
   }
   At(o, kSize.x - 18 - 230, 74);
@@ -189,8 +201,8 @@ void ModsTab(ImVec2 o, MenuState &s, const MenuActions &actions) {
     s.favoritesOnly = !s.favoritesOnly;
   }
 
-  const std::vector<int> rows =
-      VisibleModuleIndices(s.modules, MenuFilter{std::string(s.search), s.favoritesOnly});
+  const std::vector<int> rows = VisibleModuleIndices(
+      s.modules, MenuFilter{std::string(s.search), s.favoritesOnly, s.group});
   if (rows.empty()) {
     const char *msg = s.modules.empty()
                           ? (s.emptyReason.empty() ? "No modules available" : s.emptyReason.c_str())

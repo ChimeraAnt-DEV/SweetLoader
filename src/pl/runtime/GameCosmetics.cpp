@@ -217,13 +217,20 @@ std::size_t PacketReadSlotFromRules() {
 // cosmetics path stays on the resource pack.
 std::atomic<std::uintptr_t> g_imageLoader{0};
 std::atomic_bool g_imageLoaderResolved{false};
+std::mutex g_imageLoaderMutex;
 
 std::uintptr_t ResolveImageLoader() {
+  if (g_imageLoaderResolved.load(std::memory_order_acquire)) {
+    return g_imageLoader.load(std::memory_order_relaxed);
+  }
+  // The signature is only usable once the launcher has delivered the rules. Returning without
+  // latching lets the next call try again; latching here used to make an early first call (before
+  // delivery) pin the loader at 0 for the whole session.
+  if (!GameHookRulesConfigured()) return 0;
+  std::lock_guard<std::mutex> lock(g_imageLoaderMutex);
   if (g_imageLoaderResolved.load(std::memory_order_relaxed)) {
     return g_imageLoader.load(std::memory_order_relaxed);
   }
-  g_imageLoaderResolved.store(true, std::memory_order_relaxed);
-  if (!GameHookRulesConfigured()) return 0;
   auto signatures = LoadConfiguredGameHookSignatures();
   if (!signatures || signatures->imageLoaderSig.empty()) return 0;
   std::vector<std::string> patterns{signatures->imageLoaderSig};
@@ -231,6 +238,7 @@ std::uintptr_t ResolveImageLoader() {
   auto it = results.find(signatures->imageLoaderSig);
   std::uintptr_t address = it == results.end() ? 0 : it->second;
   g_imageLoader.store(address, std::memory_order_relaxed);
+  g_imageLoaderResolved.store(true, std::memory_order_release);
   if (address) {
     sweetLoaderLogger.info("Cosmetics image loader: mce::ImageUtils::loadImageFromMemory resolved");
   } else {

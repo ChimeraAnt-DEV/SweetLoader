@@ -81,6 +81,29 @@ int main() {
     assert(none.empty());
   }
 
+  // A group chip keeps only that group, in catalogue order. The chips are built from these group
+  // names, so the rule and the chips agree on the string.
+  {
+    const std::vector<int> visual = VisibleModuleIndices(
+        modules, MenuFilter{std::string(), false, std::string("Visual")});
+    assert(visual.size() == 2);
+    assert(visual[0] == 1);
+    assert(visual[1] == 2);
+    const std::vector<int> empty = VisibleModuleIndices(
+        modules, MenuFilter{std::string(), false, std::string("New")});
+    assert(empty.empty());
+  }
+
+  // The group and the search are ANDed: a hit in another group's row does not appear.
+  {
+    const std::vector<int> hitsInVisual = VisibleModuleIndices(
+        modules, MenuFilter{std::string("hitboxes"), false, std::string("Visual")});
+    assert(hitsInVisual.empty());
+    const std::vector<int> hitInCombat = VisibleModuleIndices(
+        modules, MenuFilter{std::string("hitboxes"), false, std::string("Combat")});
+    assert(hitInCombat.size() == 1 && hitInCombat[0] == 3);
+  }
+
   // A needle longer than the haystack must not read past it.
   assert(!MatchesSearch(modules[0], "FPS Boost and then some"));
 

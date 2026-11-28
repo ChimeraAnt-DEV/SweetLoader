@@ -7,6 +7,7 @@
 
 #include <dlfcn.h>
 
+#include <atomic>
 #include <mutex>
 
 #include "pl/Render.hpp"
@@ -38,8 +39,8 @@ using TickModsFn = void (*)(float);
 using ShutdownModsFn = void (*)();
 using LiveModsFn = char *(*)();
 
-std::once_flag g_once;
-bool g_loaded = false;
+std::mutex g_loadMutex;
+std::atomic<bool> g_loaded{false};
 InitFn g_init = nullptr;
 ValidateFn g_validate = nullptr;
 ExtractFn g_extract = nullptr;
@@ -84,7 +85,8 @@ void LoadOnce() {
   // The cancel/free pair is required for the loader to be usable at all; without it a message this
   // bridge produced could not be freed and the cancellation flag could not be read. Requiring both
   // makes "available" mean the whole surface, not a subset.
-  g_loaded = g_free != nullptr && g_isCancelled != nullptr && g_setCancelled != nullptr;
+  g_loaded.store(g_free != nullptr && g_isCancelled != nullptr && g_setCancelled != nullptr,
+                 std::memory_order_release);
   // The handle is intentionally not closed: the library is owned by the JVM's class loader.
 }
 
@@ -101,8 +103,13 @@ bool TakeMessage(char *message, std::string *outError) {
 } // namespace
 
 bool EnsureUniverseLoaded() {
-  std::call_once(g_once, LoadOnce);
-  return g_loaded;
+  // Not std::call_once: an early call (before System.loadLibrary("caramel_universe")) would cache
+  // the failed lookup forever. The JVM loads the library lazily, so a later call must be able to
+  // resolve it. The mutex makes the retry safe; a successful load is recorded in g_loaded.
+  if (g_loaded.load(std::memory_order_acquire)) return true;
+  std::lock_guard<std::mutex> lock(g_loadMutex);
+  if (!g_loaded.load(std::memory_order_relaxed)) LoadOnce();
+  return g_loaded.load(std::memory_order_acquire);
 }
 
 bool UniverseAvailable() { return EnsureUniverseLoaded(); }

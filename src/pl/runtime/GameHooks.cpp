@@ -232,7 +232,7 @@ bool InstallHookBatch(const std::vector<PendingHook> &batch) {
 } // namespace
 
 /** Defined below; forward-declared so the install can round-trip the sites before hooking them. */
-void CacheHookSelfTest(const std::vector<HookSite> &sites);
+void CacheHookSelfTest(const std::vector<HookSite> &sites, bool fromInstall);
 
 void ConfigureGameHooks(std::string rulesPath, std::string minecraftVersion) {
   ConfigureGameHookRules(std::move(rulesPath), std::move(minecraftVersion));
@@ -240,10 +240,19 @@ void ConfigureGameHooks(std::string rulesPath, std::string minecraftVersion) {
 }
 
 void InitGameHooks() {
-  // Rules gate BEFORE the install, deliberately: if the launcher has not delivered the signature
-  // rules yet (the library was loaded after the rules call, a stale build, or a different
-  // process), install nothing AND do not mark the attempt complete. A later PumpGameHookInstall
-  // after delivery then gets a clean attempt instead of permanently skipping cosmetics.
+  // The present hook is installed before the rules gate, deliberately. `eglSwapBuffers` is an
+  // exported libEGL symbol, so hooking it needs no per-version byte signature; it is what
+  // `pl::menu::Frame()` draws from, so an uncovered build (rules stop at 1.26.50.99) still gets a
+  // working Mod Menu instead of an install that bails and a launcher that loops
+  // `mod_menu_not_live_body`. Every hook that does need a signature stays below the gate and
+  // fail-closed; only the menu's frame boundary moves out of it.
+  pl::runtime::InstallSwapFrameBoundary();
+
+  // Rules gate BEFORE the signature-gated install, deliberately: if the launcher has not delivered
+  // the signature rules yet (the library was loaded after the rules call, a stale build, or a
+  // different process), install nothing AND do not mark the attempt complete. A later
+  // PumpGameHookInstall after delivery then gets a clean attempt instead of permanently skipping
+  // cosmetics.
   if (!GameHookRulesConfigured()) {
     sweetLoaderLogger.warn(
         "SweetLoader signature rules were not delivered; deferring hook install (will retry "
@@ -282,9 +291,10 @@ void InitGameHooks() {
   // is fail-closed, so a build where the slot does not resolve simply keeps the pack path.
   InitPlayerRenderSource(sites.playerRenderVtableIndex);
 
-  // The true frame boundary, from the engine's present call (audit item 111). Installed before the
-  // cosmetics hook so the frame clock it feeds is live as soon as the renderer is. Fail-closed: a
-  // Vulkan-only build with no libEGL present call keeps the inferred frame clock.
+  // The true frame boundary, from the engine's present call (audit item 111). It is installed
+  // before this point (the rules gate above cannot block it), and repeated here for the callers
+  // that reach the signature-gated path. Fail-closed: a Vulkan-only build with no libEGL present
+  // call keeps the inferred frame clock.
   pl::runtime::InstallSwapFrameBoundary();
 
   // The native cosmetics render interception (Task 2). It hooks the same LivePlayerRenderer slot
@@ -334,7 +344,7 @@ void InitGameHooks() {
       {"HudScreenDtor", sites.hudDtor, nullptr, nullptr, "libminecraftpe.so"},
       {"HudScreenOpen", sites.hudOpen, nullptr, nullptr, "libminecraftpe.so"},
       {"isShowingMenu", sites.isShowingMenu, nullptr, nullptr, "libminecraftpe.so"},
-  });
+  }, /*fromInstall=*/true);
 
   if (!InstallHookBatch(overlayHooks)) {
     sweetLoaderLogger.warn(
@@ -372,14 +382,20 @@ constexpr int kMaxGiveUps = 3;
 constexpr long long kGiveUpBackoffMs = 5'000;
 } // namespace
 
-/** The cached self-test JSON, plus the once-guard that produces it. */
-std::once_flag g_selfTestOnce;
+/** The cached self-test JSON. The install-time report is authoritative; a fallback only fills in. */
+std::mutex g_selfTestMutex;
 std::string g_selfTestJson;
+bool g_selfTestAuthoritative = false;
 
-void CacheHookSelfTest(const std::vector<HookSite> &sites) {
-  std::call_once(g_selfTestOnce, [&sites] {
-    g_selfTestJson = RunHookSelfTest(sites).toJson();
-  });
+void CacheHookSelfTest(const std::vector<HookSite> &sites, bool fromInstall = false) {
+  std::lock_guard<std::mutex> lock(g_selfTestMutex);
+  // A report read before the install ran covers only the two always-resolved sites. Caching it
+  // for good (a std::call_once did exactly that) hid the real seven-site install result from the
+  // diagnostics screen for the rest of the session.
+  if (g_selfTestAuthoritative) return;
+  if (!fromInstall && !g_selfTestJson.empty()) return;
+  g_selfTestJson = RunHookSelfTest(sites).toJson();
+  g_selfTestAuthoritative = fromInstall;
 }
 
 std::string RunGameHookSelfTest() {
@@ -392,12 +408,18 @@ std::string RunGameHookSelfTest() {
       {"ClientInstance::getLocalPlayer", LocalPlayerHookTarget(), nullptr, nullptr,
        "libminecraftpe.so"},
   });
+  std::lock_guard<std::mutex> lock(g_selfTestMutex);
   return g_selfTestJson;
 }
 
 bool GameHookSelfTestHasRun() { return HookSelfTestHasRun(); }
 
 bool PumpGameHookInstall() {
+  // Retried here, before any early return, until libEGL is mapped. The Mod Menu draws from this
+  // hook and it needs no signature rule, so it must not be coupled to the install state below
+  // (which resolves or gives up with the rules). Cheap once live: one acquire load.
+  pl::runtime::InstallSwapFrameBoundary();
+
   if (g_installResolved.load(std::memory_order_acquire)) return true;
   if (!g_installArmed.load(std::memory_order_acquire)) return false;
 

@@ -3,6 +3,7 @@
 #include "pl/runtime/SafeJni.hpp"
 #include "pl/Platform.hpp"
 #include <algorithm>
+#include <mutex>
 #include <string_view>
 
 namespace pl::runtime {
@@ -10,6 +11,7 @@ namespace {
 
 JavaVM *g_vm = nullptr;
 jobject g_activity = nullptr;
+std::mutex g_activityMutex;
 
 // One attachment per native thread, kept for the thread's whole life.
 //
@@ -89,31 +91,44 @@ void ScopedJniEnv::release() {
 ScopedJniEnv::~ScopedJniEnv() { release(); }
 
 void SetActivity(JNIEnv *env, jobject activity) {
-  ClearActivity(env);
+  std::lock_guard<std::mutex> lock(g_activityMutex);
+  if (g_activity) {
+    env->DeleteGlobalRef(g_activity);
+    g_activity = nullptr;
+  }
   if (activity) {
     g_activity = env->NewGlobalRef(activity);
   }
 }
 
 void ClearActivity(JNIEnv *env) {
+  std::lock_guard<std::mutex> lock(g_activityMutex);
   if (g_activity) {
     env->DeleteGlobalRef(g_activity);
     g_activity = nullptr;
   }
 }
 
-void CallActivityVoidMethod(const char *methodName) {
-  if (!g_activity) return;
+jobject AcquireActivity(JNIEnv *env) {
+  std::lock_guard<std::mutex> lock(g_activityMutex);
+  return g_activity != nullptr ? env->NewLocalRef(g_activity) : nullptr;
+}
 
+void CallActivityVoidMethod(const char *methodName) {
   ScopedJniEnv scope;
   if (!scope.valid()) return;
   JNIEnv *env = scope.env();
 
-  jclass cls = env->GetObjectClass(g_activity);
+  // A local reference, so ClearActivity on the UI thread cannot delete the global reference
+  // underneath a call already in progress on a background thread.
+  jobject activity = AcquireActivity(env);
+  if (activity == nullptr) return;
+
+  jclass cls = env->GetObjectClass(activity);
   if (cls) {
     jmethodID mid = env->GetMethodID(cls, methodName, "()V");
     if (mid) {
-      env->CallVoidMethod(g_activity, mid);
+      env->CallVoidMethod(activity, mid);
     }
   }
   // The scope's destructor pops the local frame (the thread's attachment outlives it); an
@@ -125,20 +140,21 @@ void CallActivityVoidMethod(const char *methodName) {
 }
 
 bool SetClipboardTextImpl(std::string_view text) {
-  if (!g_activity) return false;
-
   ScopedJniEnv scope;
   if (!scope.valid()) return false;
   JNIEnv *env = scope.env();
 
+  jobject activity = AcquireActivity(env);
+  if (activity == nullptr) return false;
+
   bool success = false;
-  jclass activityClass = env->GetObjectClass(g_activity);
+  jclass activityClass = env->GetObjectClass(activity);
   jstring serviceName = pl::jni::NewString(env, "clipboard");
   jobject manager = nullptr;
   if (activityClass && serviceName) {
     jmethodID getSystemService = env->GetMethodID(
         activityClass, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;");
-    if (getSystemService) manager = env->CallObjectMethod(g_activity, getSystemService, serviceName);
+    if (getSystemService) manager = env->CallObjectMethod(activity, getSystemService, serviceName);
   }
 
   jclass clipDataClass = env->FindClass("android/content/ClipData");
@@ -171,20 +187,21 @@ bool SetClipboardTextImpl(std::string_view text) {
 }
 
 bool CallActivityStringMethod(const char *methodName, const std::string &value) {
-  if (!g_activity) return false;
-
   ScopedJniEnv scope;
   if (!scope.valid()) return false;
   JNIEnv *env = scope.env();
 
+  jobject activity = AcquireActivity(env);
+  if (activity == nullptr) return false;
+
   bool called = false;
-  jclass cls = env->GetObjectClass(g_activity);
+  jclass cls = env->GetObjectClass(activity);
   if (cls) {
     jmethodID mid = env->GetMethodID(cls, methodName, "(Ljava/lang/String;)V");
     if (mid) {
       jstring argument = pl::jni::NewString(env, value);
       if (argument) {
-        env->CallVoidMethod(g_activity, mid, argument);
+        env->CallVoidMethod(activity, mid, argument);
         called = !env->ExceptionCheck();
       }
     }

@@ -22,10 +22,11 @@ namespace {
 
 GlesFunctions g_gles;
 
+/// A handle to an already-mapped library, or null. RTLD_NOLOAD only: this probe must never pull a
+/// new native library into the process (the game's own copy decides what the engine renders with).
 void *LoadGlesLibrary() {
   for (const char *candidate : {"libGLESv3.so", "libGLESv2.so", "libGLESv1_CM.so"}) {
     void *handle = dlopen(candidate, RTLD_NOW | RTLD_NOLOAD);
-    if (!handle) handle = dlopen(candidate, RTLD_NOW);
     if (handle) return handle;
   }
   return nullptr;
@@ -132,6 +133,10 @@ GlesFunctions ResolveGles() {
   LOAD("glClear", Clear);
 #undef LOAD
 
+  // The table holds the resolved addresses; the library stays mapped because the engine owns it,
+  // so dropping the reference this lookup took is safe and keeps the handle from leaking.
+  dlclose(handle);
+
   if (g_gles.usable()) {
     sweetLoaderLogger.info("GLES probe: surface resolved and usable");
   } else {
@@ -142,20 +147,19 @@ GlesFunctions ResolveGles() {
 
 bool IsEglContextCurrent() {
   // eglGetCurrentContext returns EGL_NO_CONTEXT (0) when no context is current on this thread.
-  // Loaded through dlopen so the probe never hard-links EGL and a build without it reads false.
-  static void *handle = []() -> void * {
-    for (const char *name : {"libEGL.so", "libEGL.so.1"}) {
-      void *h = dlopen(name, RTLD_NOW | RTLD_NOLOAD);
-      if (!h) h = dlopen(name, RTLD_NOW);
-      if (h) return h;
-    }
-    return nullptr;
-  }();
+  // RTLD_NOLOAD so the probe never hard-links EGL or loads a second copy; the handle is closed
+  // again because only the one symbol is needed here.
+  void *handle = nullptr;
+  for (const char *name : {"libEGL.so", "libEGL.so.1"}) {
+    handle = dlopen(name, RTLD_NOW | RTLD_NOLOAD);
+    if (handle) break;
+  }
   if (!handle) return false;
   using GetCurrentContextFn = void *(*)();
   auto getCurrentContext = reinterpret_cast<GetCurrentContextFn>(dlsym(handle, "eglGetCurrentContext"));
-  if (!getCurrentContext) return false;
-  return getCurrentContext() != nullptr;
+  const bool current = getCurrentContext != nullptr && getCurrentContext() != nullptr;
+  dlclose(handle);
+  return current;
 }
 
 GlBackend GlesBackend() {
@@ -164,8 +168,10 @@ GlBackend GlesBackend() {
   // loaded Vulkan library, which is what a Vulkan-only build links.
   for (const char *name : {"libvulkan.so", "libvulkan.so.1"}) {
     void *h = dlopen(name, RTLD_NOW | RTLD_NOLOAD);
-    if (!h) h = dlopen(name, RTLD_NOW);
-    if (h) return GlBackend::Vulkan;
+    if (h) {
+      dlclose(h);
+      return GlBackend::Vulkan;
+    }
   }
   return GlBackend::Unknown;
 }

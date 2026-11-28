@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <mutex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -22,6 +23,11 @@ namespace {
     };
 
     std::unordered_map<std::string, PatchInfo> patches;
+
+    // `patches` is written by the mod thread that installs a patch and read by the revert path,
+    // which can run from the launcher thread on unload or shutdown. Without this, a concurrent
+    // write and revert can corrupt the map or free a PatchInfo mid-iterate.
+    std::mutex patchesMutex;
 
     std::vector<uint8_t> readBytesImpl(uintptr_t addr, size_t len);
 
@@ -173,7 +179,10 @@ namespace {
             return false;
         }
 
-        patches[name] = PatchInfo{addr, original};
+        {
+            std::lock_guard<std::mutex> lock(patchesMutex);
+            patches[name] = PatchInfo{addr, original};
+        }
         return true;
     }
 
@@ -193,6 +202,7 @@ namespace {
     }
 
     bool revertImpl(const std::string &name) {
+        std::lock_guard<std::mutex> lock(patchesMutex);
         auto it = patches.find(name);
         if (it == patches.end())
             return false;
@@ -211,6 +221,7 @@ namespace {
     }
 
     void revertAllImpl() {
+        std::lock_guard<std::mutex> lock(patchesMutex);
         for (auto &kv : patches) {
             const PatchInfo &p = kv.second;
             if (!p.bytes.empty() &&

@@ -56,7 +56,6 @@ using GetCosmeticApiFn = const pl::berry::CosmeticApiMirror *(*)();
 using CosmeticStructSizeFn = std::uint32_t (*)();
 using CosmeticAbiVersionFn = std::uint32_t (*)();
 
-std::mutex g_loadMutex;
 std::atomic<bool> g_attempted{false};
 std::atomic<bool> g_loaded{false};
 std::atomic<bool> g_hasAttachQuery{false};

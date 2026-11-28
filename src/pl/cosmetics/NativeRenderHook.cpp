@@ -6,6 +6,7 @@
 #include "pl/cosmetics/NativeRenderHook.hpp"
 
 #include <atomic>
+#include <mutex>
 #include <ctime>
 
 #include "pl/Logger.hpp"
@@ -46,25 +47,32 @@ std::atomic<BoneMatrixSource *> g_boneSource{nullptr};
 
 } // namespace
 
-// The cosmetic world anchor. Guarded by an atomic flag; a non-finite matrix clears it.
+// The cosmetic world anchor. The flag is atomic and the matrix is guarded by its own mutex: a
+// 64-byte copy racing a reader is a torn matrix, not a benign race, and the flag alone does not
+// order the sixteen floats it is guarding.
 std::atomic<bool> g_hasCosmeticWorld{false};
+std::mutex g_cosmeticWorldMutex;
 Mat4 g_cosmeticWorld;
 
 void SetCosmeticWorld(const Mat4 &world) {
+  std::lock_guard<std::mutex> lock(g_cosmeticWorldMutex);
   g_cosmeticWorld = world;
-  if (world.isFinite()) {
-    g_hasCosmeticWorld.store(true, std::memory_order_release);
-  } else {
-    g_hasCosmeticWorld.store(false, std::memory_order_release);
-  }
+  g_hasCosmeticWorld.store(world.isFinite(), std::memory_order_release);
 }
 
 Mat4 GetCosmeticWorld() {
   // 1. An explicit override wins (a mod that resolved its own camera).
-  if (g_hasCosmeticWorld.load(std::memory_order_acquire)) {
+  Mat4 explicitWorld;
+  bool hasExplicit = false;
+  {
+    std::lock_guard<std::mutex> lock(g_cosmeticWorldMutex);
+    hasExplicit = g_hasCosmeticWorld.load(std::memory_order_acquire);
+    if (hasExplicit) explicitWorld = g_cosmeticWorld;
+  }
+  if (hasExplicit) {
     g_lastAnchorFromEngine.store(true, std::memory_order_relaxed);
     g_anchorKnown.store(true, std::memory_order_relaxed);
-    return g_cosmeticWorld;
+    return explicitWorld;
   }
 
   // The player's world position is where the cosmetics are anchored. Without it there is nowhere
