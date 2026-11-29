@@ -190,12 +190,19 @@ int hook(FuncPtr target, FuncPtr detour, FuncPtr *original,
   h->target = target;
   h->origin = target;
 
+  // GlossHook writes the trampoline into this out pointer as it installs the jump. Pass the
+  // caller's slot directly, not a local, so the detour can never run against an unset "original":
+  // a detour installed while the render thread is presenting used to tail-branch through a null
+  // pointer for the window between the patch and rebuildChain() writing the caller's slot.
   h->glossHandle = GlossHook(reinterpret_cast<void *>(target),
                              reinterpret_cast<void *>(detour),
-                             reinterpret_cast<void **>(&h->origin));
+                             reinterpret_cast<void **>(original));
   if (!h->glossHandle) {
     sweetLoaderLogger.error("hook({}): GlossHook install failed at {}", name, target);
     return -1;
+  }
+  if (original != nullptr && *original != nullptr) {
+    h->origin = *original;
   }
 
   // Confirm the jump is actually in place. Read back the first instruction at the target

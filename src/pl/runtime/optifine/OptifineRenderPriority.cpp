@@ -1,4 +1,5 @@
 #include <sched.h>
+#include <sys/resource.h>
 #include <sys/types.h>
 
 #include <atomic>
@@ -36,6 +37,15 @@ namespace {
 constexpr const char *kRenderThreadNames[] = {"Render", "render", "MinecraftRend", "RenderThread"};
 /** Lowest real-time priority: ahead of normal threads, behind everything else that asks. */
 constexpr int kRealtimePriority = 1;
+/**
+ * Fallback niceness for the render thread.
+ *
+ * <p>{@code SCHED_FIFO} needs {@code CAP_SYS_NICE}, which a normal Android app does not have, so
+ * the request is refused on every stock device. Nice -8 is within the app's {@code RLIMIT_NICE} and
+ * still biases the render thread against the background chunk workers, so it is the useful
+ * fallback rather than reporting the item as unavailable.
+ */
+constexpr int kRenderNice = -8;
 
 // Read and written by whichever thread runs the apply pass, so they must be atomic (audit item 14).
 std::atomic<pid_t> gRenderTid{-1};
@@ -47,11 +57,23 @@ bool TryApplyToThread(pid_t tid, OptifineItemState &state) {
   GetThreadScheduling(tid, oldPolicy, oldPriority);
 
   if (!SetThreadScheduling(tid, SCHED_FIFO, kRealtimePriority)) {
-    // Refused by the kernel (no CAP_SYS_NICE) or the thread is gone. Report it honestly; the
-    // game runs fine on the default scheduler.
-    MarkOptifineSkipped(state, "render thread found, real-time scheduling refused");
+    // Refused by the kernel (no CAP_SYS_NICE) or the thread is gone. Try the permitted nice
+    // value before reporting the item as unavailable; nice -8 is still a real boost over the
+    // game's normal threads.
+    if (setpriority(PRIO_PROCESS, static_cast<id_t>(tid), kRenderNice) == 0) {
+      gApplied.store(true, std::memory_order_relaxed);
+      state.needsRestart = false;
+      MarkOptifineActive(state, "render thread niceness -8 (SCHED_FIFO refused)");
+      sweetLoaderLogger.info(
+          "Optifine render priority: tid {} SCHED_FIFO refused; niceness set to {}", tid,
+          kRenderNice);
+      return true;
+    }
+    // The game runs fine on the default scheduler; say so rather than pretending the item applied.
+    MarkOptifineSkipped(state, "render thread found, real-time scheduling and nice refused");
     sweetLoaderLogger.warn(
-        "Optifine render priority: SCHED_FIFO refused for tid {} (errno {})", tid, errno);
+        "Optifine render priority: SCHED_FIFO and nice {} refused for tid {} (errno {})", kRenderNice,
+        tid, errno);
     return false;
   }
 

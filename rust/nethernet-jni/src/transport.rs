@@ -96,13 +96,28 @@ impl Handle {
                         None,
                     );
                 }
-            })
-            .expect("spawning the signaling worker cannot fail");
+            });
+        let worker = match worker {
+            Ok(handle) => Some(handle),
+            Err(e) => {
+                // Out of threads or memory. Report it through the state the UI already watches
+                // rather than panicking the caller.
+                publish(
+                    &shared,
+                    TransportState::Failed,
+                    Some(TransportError::SignalingUnreachable(format!(
+                        "could not start the signaling worker: {e}"
+                    ))),
+                    None,
+                );
+                None
+            }
+        };
 
         Self {
             shared,
             cancelled,
-            worker: Mutex::new(Some(worker)),
+            worker: Mutex::new(worker),
         }
     }
 
@@ -243,9 +258,22 @@ fn run_worker(
     };
 
     // Hello, then await the welcome.
-    if let Err(e) = socket.send(Message::Text(signaling::encode_client_signal(
-        &signaling::hello(&network_id),
-    ))) {
+    let hello = match signaling::encode_client_signal(&signaling::hello(&network_id)) {
+        Ok(message) => message,
+        Err(e) => {
+            session.fail(TransportError::SignalingUnreachable(format!(
+                "could not encode the hello: {e}"
+            )));
+            publish(
+                shared,
+                TransportState::Failed,
+                session.error().cloned(),
+                None,
+            );
+            return;
+        }
+    };
+    if let Err(e) = socket.send(Message::Text(hello)) {
         session.fail(TransportError::SignalingUnreachable(e.to_string()));
         publish(
             shared,
@@ -481,7 +509,7 @@ mod tests {
         // No worker is started here: the handle is constructed directly so the test never opens a
         // socket. What is under test is the shared state and the shutdown contract.
         let shared = Arc::new((Mutex::new(Shared::default()), Condvar::new()));
-        let mut handle = Handle {
+        let handle = Handle {
             shared: Arc::clone(&shared),
             cancelled: Arc::new(AtomicBool::new(false)),
             worker: Mutex::new(None),

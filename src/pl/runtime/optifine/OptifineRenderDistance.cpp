@@ -1,3 +1,4 @@
+#include <atomic>
 #include <mutex>
 #include <string>
 
@@ -31,6 +32,10 @@ RenderDistanceState gState{};
 RenderDistanceConfig gConfig{};
 bool gHasReading = false;
 int gLastDistance = 0;
+int gLastFps = 0;
+// Set by the item handler: the governor only samples while the item is on, so a disabled item
+// costs one relaxed load per presented frame instead of a lock.
+std::atomic_bool gGovernorEnabled{false};
 
 struct Registrar {
   Registrar() {
@@ -38,6 +43,7 @@ struct Registrar {
   }
 
   static void ApplyRenderDistance(bool enabled, OptifineItemState &state) {
+    gGovernorEnabled.store(enabled, std::memory_order_relaxed);
     if (!enabled) return;
     std::lock_guard<std::mutex> lock(gMutex);
     if (!gHasReading) {
@@ -47,7 +53,8 @@ struct Registrar {
     // The detail carries the current distance and how many times the governor has
     // moved it, so the Settings row reports each change rather than only the latest value.
     MarkOptifineActive(state, "render distance governor: " +
-                                  std::to_string(gLastDistance) + " chunks, " +
+                                  std::to_string(gLastDistance) + " chunks at " +
+                                  std::to_string(gLastFps) + " fps, " +
                                   std::to_string(gState.changeCount) + " changes");
   }
 };
@@ -59,8 +66,33 @@ Registrar gRegistrar;
 int SampleOptifineRenderDistance(int fps, long long nowMs) {
   std::lock_guard<std::mutex> lock(gMutex);
   gHasReading = true;
+  gLastFps = fps;
   gLastDistance = StepRenderDistance(gConfig, gState, fps, nowMs);
   return gLastDistance;
+}
+
+/**
+ * @brief Feeds the governor from the present hook: one sample per presented frame.
+ *
+ * This is what makes the item an in-game item. Before it existed nothing called
+ * {@link SampleOptifineRenderDistance}, so the governor never ran and the Settings row could only
+ * ever say "waiting for a frame-rate reading" - the launcher had no way to supply a frame rate
+ * from inside the game.
+ *
+ * @param nowUs The present timestamp the swap veneer already stamped, in microseconds.
+ */
+void NotePresentFrame(long long nowUs) {
+  if (!gGovernorEnabled.load(std::memory_order_relaxed)) return;
+  static std::atomic<long long> lastUs{0};
+  const long long previous = lastUs.exchange(nowUs, std::memory_order_relaxed);
+  if (previous <= 0 || nowUs <= previous) return;
+  const long long deltaUs = nowUs - previous;
+  // A frame interval, not a pause: the first present after a resume, a loading screen or a
+  // backgrounded app is hundreds of milliseconds long, and feeding that as "0 fps" would step the
+  // distance down for a stall that was not a rendering cost.
+  if (deltaUs < 4000 || deltaUs > 250000) return;
+  const int fps = static_cast<int>((1000000LL + deltaUs / 2) / deltaUs);
+  SampleOptifineRenderDistance(fps, nowUs / 1000);
 }
 
 /** @brief Configures the governor bounds and step rule from the launcher's sub-option values. */

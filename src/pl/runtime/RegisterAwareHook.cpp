@@ -5,6 +5,7 @@
 #include <ctime>
 
 #include "pl/render/PresentFrameEffect.hpp"
+#include "pl/runtime/OptifineMode.h"
 
 #if !defined(__aarch64__)
 #error "RegisterAwareHook is only implemented for AArch64; the sweetloader builds arm64-v8a only."
@@ -67,10 +68,13 @@ std::atomic<long long> pl_runtime_swap_buffers_last_us{0};
 void *pl_runtime_passthrough_swapBuffers_record() {
   timespec ts{};
   clock_gettime(CLOCK_MONOTONIC, &ts);
-  pl_runtime_swap_buffers_last_us.store(
-      static_cast<long long>(ts.tv_sec) * 1000000LL + ts.tv_nsec / 1000LL,
-      std::memory_order_relaxed);
+  const long long nowUs =
+      static_cast<long long>(ts.tv_sec) * 1000000LL + ts.tv_nsec / 1000LL;
+  pl_runtime_swap_buffers_last_us.store(nowUs, std::memory_order_relaxed);
   pl_runtime_swap_buffers_count.fetch_add(1, std::memory_order_relaxed);
+  // The same stamp is the in-game frame-rate feed for the dynamic-render-distance governor: it is
+  // the only clock read on this path, and a no-op unless that item is enabled.
+  pl::runtime::NotePresentFrame(nowUs);
   // Run the present-frame effects (frame generation / motion blur) here, before the real swap: the
   // back buffer still holds the frame the engine just drew, which is what they blend. This is a
   // no-op unless a module is enabled and the seam installed, and it fails closed inside.

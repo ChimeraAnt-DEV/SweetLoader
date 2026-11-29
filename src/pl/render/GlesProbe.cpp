@@ -131,6 +131,10 @@ GlesFunctions ResolveGles() {
   LOAD("glTexParameterf", TexParameterf);
   LOAD("glClearColor", ClearColor);
   LOAD("glClear", Clear);
+  LOAD("glScissor", Scissor);
+  LOAD("glDeleteShader", DeleteShader);
+  LOAD("glDetachShader", DetachShader);
+  LOAD("glDeleteProgram", DeleteProgram);
 #undef LOAD
 
   // The table holds the resolved addresses; the library stays mapped because the engine owns it,

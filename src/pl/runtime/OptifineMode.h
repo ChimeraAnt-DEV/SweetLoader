@@ -154,6 +154,15 @@ void ConfigureOptifineRenderDistance(int minDistance, int maxDistance, int fpsTh
                                      int stepSize, long long minDwellMs);
 
 /**
+ * @brief Feeds the dynamic-render-distance governor from the game's own present hook.
+ *
+ * Called once per presented frame by the swap veneer with the timestamp it already stamps. This is
+ * the in-game frame-rate feed; without a caller the governor never samples and the item can only
+ * report "waiting for a frame-rate reading".
+ */
+void NotePresentFrame(long long nowUs);
+
+/**
  * @brief The number of accepted render-distance changes so far.
  *
  * The launcher polls this; an increase since the last poll means the governor moved the distance,

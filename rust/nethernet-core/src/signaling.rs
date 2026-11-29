@@ -214,9 +214,13 @@ pub fn parse_server_signal(frame: &[u8]) -> Result<Signal, SignalError> {
     Ok(signal)
 }
 
-/// Serialises a client message. Infallible for every variant the client constructs.
-pub fn encode_client_signal(signal: &ClientSignal) -> String {
-    serde_json::to_string(signal).expect("client signals always serialise")
+/// Serialises a client message.
+///
+/// Every variant the client constructs is a plain object, so this only fails if a value is not
+/// representable. The caller reports that as a protocol error; panicking here would abort the
+/// process across the JNI boundary.
+pub fn encode_client_signal(signal: &ClientSignal) -> Result<String, serde_json::Error> {
+    serde_json::to_string(signal)
 }
 
 /// The hello this client sends first.
@@ -255,7 +259,7 @@ mod tests {
 
     #[test]
     fn hello_carries_the_protocol_version() {
-        let encoded = encode_client_signal(&hello("1234"));
+        let encoded = encode_client_signal(&hello("1234")).expect("hello encodes");
         assert!(encoded.contains("\"type\":\"hello\""));
         assert!(encoded.contains("\"protocol\":1"));
         assert!(encoded.contains("\"network_id\":\"1234\""));
@@ -418,7 +422,7 @@ mod tests {
             candidate("s", "p"),
             disconnect("s"),
         ] {
-            let encoded = encode_client_signal(&signal);
+            let encoded = encode_client_signal(&signal).expect("signal encodes");
             let decoded: ClientSignal = serde_json::from_str(&encoded).unwrap();
             assert_eq!(signal, decoded);
         }

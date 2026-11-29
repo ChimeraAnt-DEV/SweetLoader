@@ -79,19 +79,22 @@ bool InstallSwapFrameBoundary() {
     return false;
   }
 
-  // The veneer is the detour target; the trampoline goes into the veneer's own context so the veneer
-  // can tail-branch to the original.
-  void (*original)(void) = nullptr;
+  // The veneer is the detour target; the trampoline goes straight into the veneer's context so the
+  // veneer can tail-branch to the original. The label is set before the install, and the hook
+  // backend writes the trampoline into `original` as it patches, so a present that races the
+  // install never reads an unset pointer (the old code patched first and assigned after).
+  pl_runtime_passthrough_ctx_swapBuffers.label = "eglSwapBuffers";
+  pl_runtime_passthrough_ctx_swapBuffers.original = nullptr;
+  std::atomic_thread_fence(std::memory_order_release);
   if (pl::memory::hook(reinterpret_cast<pl::memory::FuncPtr>(target),
                        reinterpret_cast<pl::memory::FuncPtr>(
                            pl_runtime_passthrough_swapBuffers_addr),
-                       reinterpret_cast<pl::memory::FuncPtr *>(&original),
+                       reinterpret_cast<pl::memory::FuncPtr *>(
+                           &pl_runtime_passthrough_ctx_swapBuffers.original),
                        pl::memory::HookPriority::Normal, "eglSwapBuffers") != 0) {
     sweetLoaderLogger.warn("Swap frame boundary: hook install failed for {}", name);
     return false;
   }
-  pl_runtime_passthrough_ctx_swapBuffers.original = original;
-  pl_runtime_passthrough_ctx_swapBuffers.label = "eglSwapBuffers";
   g_symbol.store(name, std::memory_order_relaxed);
   g_live.store(true, std::memory_order_relaxed);
   sweetLoaderLogger.info("Swap frame boundary: hooked {}", name);

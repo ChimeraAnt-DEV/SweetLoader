@@ -72,6 +72,10 @@ constexpr std::uint32_t GL_FRAGMENT_SHADER = 0x8B30;
 constexpr std::uint32_t GL_VERTEX_SHADER = 0x8B31;
 constexpr std::uint32_t GL_COMPILE_STATUS = 0x8B81;
 constexpr std::uint32_t GL_LINK_STATUS = 0x8B82;
+// Scissor state is part of what the menu frame changes: ImGui enables GL_SCISSOR_TEST and sets a
+// widget-sized box, and the engine's next pass does not always reset it.
+constexpr std::uint32_t GL_SCISSOR_TEST = 0x0C11;
+constexpr std::uint32_t GL_SCISSOR_BOX = 0x0C10;
 
 // GLSL ES 1.00, so it compiles on both ES2 and ES3-default contexts. A fullscreen quad is uploaded
 // once; the fragment shader samples the previous frame at the current fragment's UV and outputs it
@@ -140,9 +144,11 @@ struct SavedState {
   std::int32_t vao = 0;
   std::int32_t arrayBuffer = 0;
   std::int32_t viewport[4] = {0, 0, 0, 0};
+  std::int32_t scissorBox[4] = {0, 0, 0, 0};
   std::uint8_t blend = 0;
   std::uint8_t depthTest = 0;
   std::uint8_t cullFace = 0;
+  std::uint8_t scissorTest = 0;
   std::int32_t blendSrcRgb = 0;
   std::int32_t blendDstRgb = 0;
   std::int32_t blendSrcAlpha = 0;
@@ -152,19 +158,27 @@ struct SavedState {
 void SaveState(const GlesFunctions &g, SavedState &s) {
   auto geti = As<GlGetIntegervFn>(g.GetIntegerv);
   auto getb = As<GlGetBooleanvFn>(g.GetBooleanv);
-  geti(GL_CURRENT_PROGRAM, &s.program);
-  geti(GL_ACTIVE_TEXTURE, &s.activeTexture);
-  geti(GL_TEXTURE_BINDING_2D, &s.texture2d);
-  geti(GL_VERTEX_ARRAY_BINDING, &s.vao);
-  geti(GL_ARRAY_BUFFER_BINDING, &s.arrayBuffer);
-  geti(GL_VIEWPORT, s.viewport);
-  geti(GL_BLEND_SRC_RGB, &s.blendSrcRgb);
-  geti(GL_BLEND_DST_RGB, &s.blendDstRgb);
-  geti(GL_BLEND_SRC_ALPHA, &s.blendSrcAlpha);
-  geti(GL_BLEND_DST_ALPHA, &s.blendDstAlpha);
-  getb(GL_BLEND, &s.blend);
-  getb(GL_DEPTH_TEST, &s.depthTest);
-  getb(GL_CULL_FACE, &s.cullFace);
+  // usable() does not require GetBooleanv, and the menu frame can be the first caller, so a
+  // missing query entry point must leave the saved value at its default rather than fault.
+  if (geti != nullptr) {
+    geti(GL_CURRENT_PROGRAM, &s.program);
+    geti(GL_ACTIVE_TEXTURE, &s.activeTexture);
+    geti(GL_TEXTURE_BINDING_2D, &s.texture2d);
+    geti(GL_VERTEX_ARRAY_BINDING, &s.vao);
+    geti(GL_ARRAY_BUFFER_BINDING, &s.arrayBuffer);
+    geti(GL_VIEWPORT, s.viewport);
+    geti(GL_SCISSOR_BOX, s.scissorBox);
+    geti(GL_BLEND_SRC_RGB, &s.blendSrcRgb);
+    geti(GL_BLEND_DST_RGB, &s.blendDstRgb);
+    geti(GL_BLEND_SRC_ALPHA, &s.blendSrcAlpha);
+    geti(GL_BLEND_DST_ALPHA, &s.blendDstAlpha);
+  }
+  if (getb != nullptr) {
+    getb(GL_BLEND, &s.blend);
+    getb(GL_DEPTH_TEST, &s.depthTest);
+    getb(GL_CULL_FACE, &s.cullFace);
+    getb(GL_SCISSOR_TEST, &s.scissorTest);
+  }
 }
 
 void RestoreState(const GlesFunctions &g, const SavedState &s) {
@@ -177,6 +191,7 @@ void RestoreState(const GlesFunctions &g, const SavedState &s) {
   using GlBlendFuncSeparateFn = void (*)(std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t);
   using GlEnableFn = void (*)(std::uint32_t);
   using GlDisableFn = void (*)(std::uint32_t);
+  using GlScissorFn = void (*)(std::int32_t, std::int32_t, std::int32_t, std::int32_t);
 
   As<GlUseProgramFn>(g.UseProgram)(static_cast<std::uint32_t>(s.program));
   As<GlActiveTextureFn>(g.ActiveTexture)(static_cast<std::uint32_t>(s.activeTexture));
@@ -196,6 +211,12 @@ void RestoreState(const GlesFunctions &g, const SavedState &s) {
   if (s.blend) enable(GL_BLEND); else disable(GL_BLEND);
   if (s.depthTest) enable(GL_DEPTH_TEST); else disable(GL_DEPTH_TEST);
   if (s.cullFace) enable(GL_CULL_FACE); else disable(GL_CULL_FACE);
+  // The menu leaves the scissor test on with a widget-sized box; without this the engine's next
+  // pass (the OreUI header in particular) draws clipped to the last menu widget.
+  if (g.Scissor != nullptr) {
+    As<GlScissorFn>(g.Scissor)(s.scissorBox[0], s.scissorBox[1], s.scissorBox[2], s.scissorBox[3]);
+  }
+  if (s.scissorTest) enable(GL_SCISSOR_TEST); else disable(GL_SCISSOR_TEST);
 }
 
 bool CompileShader(const GlesFunctions &g, std::uint32_t type, const char *source,
@@ -235,29 +256,52 @@ bool BuildProgram(const GlesFunctions &g) {
   }
   std::uint32_t vs = 0;
   std::uint32_t fs = 0;
+  using DeleteShaderFn = void (*)(std::uint32_t);
+  using DeleteProgramFn = void (*)(std::uint32_t);
+  auto deleteShader = [&g](std::uint32_t shader) {
+    if (shader != 0 && g.DeleteShader != nullptr) {
+      As<DeleteShaderFn>(g.DeleteShader)(shader);
+    }
+  };
   if (!CompileShader(g, GL_VERTEX_SHADER, kVertexShader, vs)) return false;
-  if (!CompileShader(g, GL_FRAGMENT_SHADER, kFragmentShader, fs)) return false;
+  if (!CompileShader(g, GL_FRAGMENT_SHADER, kFragmentShader, fs)) {
+    deleteShader(vs);
+    return false;
+  }
   g_program = As<CreateProgramFn>(g.CreateProgram)();
-  if (g_program == 0) return false;
+  if (g_program == 0) {
+    deleteShader(vs);
+    deleteShader(fs);
+    return false;
+  }
   As<AttachShaderFn>(g.AttachShader)(g_program, vs);
   As<AttachShaderFn>(g.AttachShader)(g_program, fs);
   As<LinkProgramFn>(g.LinkProgram)(g_program);
   std::int32_t status = 0;
   As<GetProgramivFn>(g.GetProgramiv)(g_program, GL_LINK_STATUS, &status);
   if (status == 0) {
+    if (g.DeleteProgram != nullptr) As<DeleteProgramFn>(g.DeleteProgram)(g_program);
     g_program = 0;
+    deleteShader(vs);
+    deleteShader(fs);
     return false;
   }
+  // The program keeps the compiled shaders alive until it is deleted, so the objects are released
+  // now instead of leaking one pair per rebuild.
+  deleteShader(vs);
+  deleteShader(fs);
   g_prevUniform = As<GetUniformLocationFn>(g.GetUniformLocation)(g_program, "u_prev");
   g_alphaUniform = As<GetUniformLocationFn>(g.GetUniformLocation)(g_program, "u_alpha");
   g_resolutionUniform = As<GetUniformLocationFn>(g.GetUniformLocation)(g_program, "u_resolution");
   g_posAttrib = As<GetAttribLocationFn>(g.GetAttribLocation)(g_program, "a_pos");
   if (g_prevUniform < 0 || g_alphaUniform < 0 || g_resolutionUniform < 0 || g_posAttrib < 0) {
+    if (g.DeleteProgram != nullptr) As<DeleteProgramFn>(g.DeleteProgram)(g_program);
     g_program = 0;
     return false;
   }
   As<GenBuffersFn>(g.GenBuffers)(1, &g_vbo);
   if (g_vbo == 0) {
+    if (g.DeleteProgram != nullptr) As<DeleteProgramFn>(g.DeleteProgram)(g_program);
     g_program = 0;
     return false;
   }
@@ -369,12 +413,21 @@ void OnPresentBoundary() {
   // the back buffer the engine is about to present, and it runs whether or not any present-frame
   // effect is enabled, so it is the first thing the boundary does.
   if (pl::menu::IsOpen() || pl::menu::IsMenuLive()) {
-    std::int32_t menuViewport[4] = {0, 0, 0, 0};
     const GlesFunctions menuGles = ResolveGles();
-    if (menuGles.usable() && menuGles.GetIntegerv != nullptr) {
-      As<GlGetIntegervFn>(menuGles.GetIntegerv)(GL_VIEWPORT, menuViewport);
+    if (menuGles.usable()) {
+      // The menu frame runs inside the engine's present path, so it must restore every piece of
+      // state ImGui changes. It used to run outside this save/restore, and the saved set omitted
+      // the scissor test, so the next engine pass could inherit a widget-sized scissor and clip the
+      // top of the game (the missing OreUI header).
+      SavedState menuSaved;
+      SaveState(menuGles, menuSaved);
+      std::int32_t menuViewport[4] = {0, 0, 0, 0};
+      if (menuGles.GetIntegerv != nullptr) {
+        As<GlGetIntegervFn>(menuGles.GetIntegerv)(GL_VIEWPORT, menuViewport);
+      }
+      pl::menu::Frame(static_cast<float>(menuViewport[2]), static_cast<float>(menuViewport[3]));
+      RestoreState(menuGles, menuSaved);
     }
-    pl::menu::Frame(static_cast<float>(menuViewport[2]), static_cast<float>(menuViewport[3]));
   }
 
   if (!g_live.load(std::memory_order_relaxed)) {

@@ -102,6 +102,14 @@ struct GlesFunctions {
   void *TexParameterf = nullptr;
   void *ClearColor = nullptr;
   void *Clear = nullptr;
+  // State save/restore around the in-game menu frame. ImGui enables the scissor test and sets a
+  // widget-sized scissor box; the engine's next pass (notably the OreUI header) does not reset it,
+  // so a menu frame used to clip the top of the game. Shader deletion closes the leak on a failed
+  // link or a partial compile.
+  void *Scissor = nullptr;
+  void *DeleteShader = nullptr;
+  void *DetachShader = nullptr;
+  void *DeleteProgram = nullptr;
 
   /** @brief True when the core query path is available (nothing essential is null). */
   [[nodiscard]] bool usable() const;
