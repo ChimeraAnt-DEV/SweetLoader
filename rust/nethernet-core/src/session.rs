@@ -293,21 +293,26 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::cell::Cell;
 
-    /// A clock the test drives, so no test sleeps.
-    static FAKE_NANOS: AtomicU64 = AtomicU64::new(0);
+    thread_local! {
+        /// A clock the test drives, so no test sleeps. Per thread because the harness runs tests in
+        /// parallel: one shared counter let a test's `session()` reset the clock of the test running
+        /// beside it, which surfaced as `a_stalled_state_times_out_at_its_budget` failing only when
+        /// the machine happened to schedule the two together.
+        static FAKE_NANOS: Cell<u64> = const { Cell::new(0) };
+    }
 
     fn fake_now() -> Instant {
-        Instant::now() + Duration::from_nanos(FAKE_NANOS.load(Ordering::Relaxed))
+        Instant::now() + Duration::from_nanos(FAKE_NANOS.with(Cell::get))
     }
 
     fn advance_ms(ms: u64) {
-        FAKE_NANOS.fetch_add(ms * 1_000_000, Ordering::Relaxed);
+        FAKE_NANOS.with(|nanos| nanos.set(nanos.get() + ms * 1_000_000));
     }
 
     fn session() -> Session {
-        FAKE_NANOS.store(0, Ordering::Relaxed);
+        FAKE_NANOS.with(|nanos| nanos.set(0));
         Session::new().with_clock(fake_now)
     }
 
