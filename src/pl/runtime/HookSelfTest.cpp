@@ -84,9 +84,12 @@ HookSelfTestReport RunHookSelfTest(const std::vector<HookSite> &sites) {
     HookSelfTestResult result;
     result.name = site.name != nullptr ? site.name : "";
 
-    if (site.target == 0 || site.detour == nullptr) {
+    if (site.target == 0) {
       // An unresolved signature is a build limitation, not a failure: report it as unresolved so
-      // the client can grey out the feature rather than call it broken.
+      // the client can grey out the feature rather than call it broken. A null detour is not the
+      // same thing - the round-trip below patches in its own stub for exactly that case, and
+      // treating it as unresolved marked every site unresolved because GameHooks registers all of
+      // its sites without a production detour.
       result.resolved = false;
       result.detail = "target did not resolve on this build";
       report.sites.push_back(std::move(result));
