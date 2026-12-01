@@ -299,15 +299,18 @@ bool Slider(const char *id, float *v, float lo, float hi) {
   bool hov = false, held = false;
   Hit(id, p, size, &hov, &held);
   bool changed = false;
-  if (held) {
+  const float span = hi - lo;
+  if (held && span != 0.0f && w > 0.0f) {
     const float n = ImClamp((ImGui::GetIO().MousePos.x - p.x) / w, 0.0f, 1.0f);
-    const float nv = lo + n * (hi - lo);
+    const float nv = lo + n * span;
     if (nv != *v) {
       *v = nv;
       changed = true;
     }
   }
-  const float t = (*v - lo) / (hi - lo);
+  // A zero range (lo == hi) or zero width would divide by zero and draw NaN
+  // geometry; pin the thumb to the left instead.
+  const float t = span != 0.0f ? ImClamp((*v - lo) / span, 0.0f, 1.0f) : 0.0f;
   const float cy = p.y + 11;
   ImDrawList *d = DL();
   d->AddRectFilled({p.x, cy - 3}, {p.x + w, cy + 3}, theme::colour::White(30), 3.0f);
@@ -452,6 +455,8 @@ bool ColorSwatches(const char *id, const ImU32 *colors, int n, int *sel) {
 }
 
 bool Dropdown(const char *id, const char *const *items, int n, int *sel, float w) {
+  if (!items || n <= 0 || sel == nullptr) return false;
+  if (*sel < 0 || *sel >= n) *sel = 0;
   const ImVec2 p = ImGui::GetCursorScreenPos();
   bool hov = false, held = false;
   const bool open = Hit(id, p, {w, 36}, &hov, &held);
@@ -459,7 +464,8 @@ bool Dropdown(const char *id, const char *const *items, int n, int *sel, float w
   bool changed = false;
   d->AddRectFilled(p, {p.x + w, p.y + 36}, theme::colour::White(hov ? 30 : 22), 11);
   d->AddRect(p, {p.x + w, p.y + 36}, theme::colour::White(46), 11);
-  TextAt({p.x + 14, p.y + 18}, theme::GetFonts().bodyMedium, theme::colour::Text(), items[*sel]);
+  TextAt({p.x + 14, p.y + 18}, theme::GetFonts().bodyMedium, theme::colour::Text(),
+         items[*sel] != nullptr ? items[*sel] : "");
   DrawIcon(Icon::Down, {p.x + w - 18, p.y + 18}, 15, theme::colour::Text2(), 1.8f);
   char pid[64];
   std::snprintf(pid, sizeof pid, "%s_popup", id);
@@ -470,7 +476,7 @@ bool Dropdown(const char *id, const char *const *items, int n, int *sel, float w
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
   if (ImGui::BeginPopup(pid)) {
     for (int i = 0; i < n; ++i)
-      if (ImGui::Selectable(items[i], i == *sel, 0, {0, 34})) {
+      if (ImGui::Selectable(items[i] != nullptr ? items[i] : "", i == *sel, 0, {0, 34})) {
         *sel = i;
         changed = true;
       }

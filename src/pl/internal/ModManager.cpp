@@ -61,6 +61,9 @@ bool ModManager::LoadModLibrary(
           "Disabling mod {} after {} consecutive faults; re-enable it to retry",
           modInfoStorage.modId, decision.faultCount);
     }
+    // The entry never took ownership of the handle, so unload it here rather
+    // than leaking one dlopen per failed mod.
+    dlclose(handle);
     return false;
   }
 

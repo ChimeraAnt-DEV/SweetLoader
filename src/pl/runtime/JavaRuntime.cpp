@@ -91,6 +91,7 @@ void ScopedJniEnv::release() {
 ScopedJniEnv::~ScopedJniEnv() { release(); }
 
 void SetActivity(JNIEnv *env, jobject activity) {
+  if (env == nullptr) return;
   std::lock_guard<std::mutex> lock(g_activityMutex);
   if (g_activity) {
     env->DeleteGlobalRef(g_activity);
@@ -102,6 +103,7 @@ void SetActivity(JNIEnv *env, jobject activity) {
 }
 
 void ClearActivity(JNIEnv *env) {
+  if (env == nullptr) return;
   std::lock_guard<std::mutex> lock(g_activityMutex);
   if (g_activity) {
     env->DeleteGlobalRef(g_activity);

@@ -291,12 +291,22 @@ const universe_host_t *UniverseFullHostTable() { return &kHostTable; }
 
 void UniversePumpHostHooks(unsigned long long frame) {
   for (std::size_t index = 0; index < kMaxHostHooks; ++index) {
-    HostHookSlot &slot = g_slots[index];
-    if (!slot.inUse.load(std::memory_order_acquire)) continue;
-    if (!slot.pending.exchange(false, std::memory_order_acq_rel)) continue;
-    universe_hook_fn callback = slot.callback;
+    universe_hook_fn callback = nullptr;
+    void *context = nullptr;
+    {
+      // HostUnregisterHook clears callback/context under this mutex; copy them
+      // under the same lock so a concurrent unregister cannot hand us a torn
+      // pair. The callback runs after the lock is released so it may register
+      // or unregister hooks without deadlocking.
+      std::lock_guard<std::mutex> lock(g_hookMutex);
+      HostHookSlot &slot = g_slots[index];
+      if (!slot.inUse.load(std::memory_order_acquire)) continue;
+      if (!slot.pending.exchange(false, std::memory_order_acq_rel)) continue;
+      callback = slot.callback;
+      context = slot.context;
+    }
     if (callback != nullptr) {
-      callback(static_cast<uint64_t>(frame), slot.context);
+      callback(static_cast<uint64_t>(frame), context);
     }
   }
 }
