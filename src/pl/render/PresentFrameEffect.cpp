@@ -464,8 +464,10 @@ void OnPresentBoundary() {
   }
   if (alpha <= 0.001f) return;
 
-  const std::uint32_t current = static_cast<std::uint32_t>(g_prevIndex);
-  const std::uint32_t previous = static_cast<std::uint32_t>(g_prevIndex ^ 1);
+  // The ring index is not a texture name. Binding 0 or 1 here overrode the game's own default
+  // textures on every present, and the composite sampled whatever happened to be bound to unit 0.
+  const std::uint32_t current = g_captureTex[g_prevIndex];
+  const std::uint32_t previous = g_captureTex[g_prevIndex ^ 1u];
 
   SavedState saved;
   SaveState(g, saved);
