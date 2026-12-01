@@ -384,7 +384,7 @@ bool Segmented(const char *id, const char *const *items, int n, int *sel, float 
 }
 
 bool TabBar(const char *id, const char *const *labels, const Icon *icons, int n, int *sel,
-            float iw) {
+            float iw, int dimIndex) {
   const ImVec2 p = ImGui::GetCursorScreenPos();
   ImDrawList *d = DL();
   bool changed = false;
@@ -393,6 +393,7 @@ bool TabBar(const char *id, const char *const *labels, const Icon *icons, int n,
   d->AddRect(p, {p.x + w, p.y + 34}, theme::colour::White(36), 17);
   for (int i = 0; i < n; ++i) {
     const ImVec2 a{p.x + 4 + i * iw, p.y + 4};
+    const bool dimmed = i == dimIndex;
     bool hov = false, held = false;
     char key[64];
     std::snprintf(key, sizeof key, "%s_%d", id, i);
@@ -400,10 +401,11 @@ bool TabBar(const char *id, const char *const *labels, const Icon *icons, int n,
       *sel = i;
       changed = true;
     }
-    if (i == *sel)
+    if (i == *sel && !dimmed)
       GradientRounded(a, {a.x + iw - 2, a.y + 26}, 13, theme::colour::BlueLight(),
                       theme::colour::BlueDark());
-    const ImU32 fg = i == *sel ? theme::colour::White(255) : theme::colour::Text2();
+    const ImU32 fg = dimmed ? theme::colour::Text3()
+                            : (i == *sel ? theme::colour::White(255) : theme::colour::Text2());
     ImGui::PushFont(FontOr(theme::GetFonts().bodyBold));
     const float tw = ImGui::CalcTextSize(labels[i]).x;
     ImGui::PopFont();

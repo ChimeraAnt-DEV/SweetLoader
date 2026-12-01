@@ -333,6 +333,13 @@ namespace {
 
 const pl::berry::GovernorApiMirror *Governor() { return pl::berry::GovernorApi(); }
 
+/** The raw 32 bits of a float, so a value in [0, 1) crosses JNI intact. */
+std::uint32_t FloatBits(float value) {
+  std::uint32_t bits = 0;
+  std::memcpy(&bits, &value, sizeof(bits));
+  return bits;
+}
+
 } // namespace
 
 extern "C" {
@@ -346,8 +353,9 @@ Java_org_chimeramc_client_preloader_BerryApi_nativeGovernorAvailable(JNIEnv *, j
 /**
  * The governor reading as {quality x6, thermal, thermallyLimited, platform, ceilingBits,
  * renderDistanceChunks, maxParticles, entityDistanceBits, animationDistanceBits,
- * cullFarEntities, lightingUpdatesPerTick, targetFps}, or an empty array when unavailable. The two
- * floats (ceiling, entity/animation distance) cross as their bit patterns.
+ * cullFarEntities, lightingUpdatesPerTick, targetFps}, or an empty array when unavailable. Every
+ * float (the six quality knobs, ceiling, entity and animation distance) crosses as its bit
+ * pattern; a plain jlong cast would truncate each [0, 1) value to 0.
  */
 JNIEXPORT jlongArray JNICALL
 Java_org_chimeramc_client_preloader_BerryApi_nativeGovernorStatus(JNIEnv *env, jclass) {
@@ -355,23 +363,22 @@ Java_org_chimeramc_client_preloader_BerryApi_nativeGovernorStatus(JNIEnv *env, j
   if (api == nullptr || api->status == nullptr) return env->NewLongArray(0);
   pl::berry::GovernorStatusMirror st{};
   api->status(&st);
-  std::uint32_t ceilingBits = 0;
-  std::uint32_t entityBits = 0;
-  std::uint32_t animBits = 0;
-  std::memcpy(&ceilingBits, &st.ceiling, sizeof(ceilingBits));
-  std::memcpy(&entityBits, &st.entity_distance, sizeof(entityBits));
-  std::memcpy(&animBits, &st.animation_distance, sizeof(animBits));
-  jlong values[14] = {
-      static_cast<jlong>(st.quality[0]), static_cast<jlong>(st.quality[1]),
-      static_cast<jlong>(st.quality[2]), static_cast<jlong>(st.quality[3]),
-      static_cast<jlong>(st.quality[4]), static_cast<jlong>(st.quality[5]),
+  jlong values[17] = {
+      static_cast<jlong>(FloatBits(st.quality[0])),
+      static_cast<jlong>(FloatBits(st.quality[1])),
+      static_cast<jlong>(FloatBits(st.quality[2])),
+      static_cast<jlong>(FloatBits(st.quality[3])),
+      static_cast<jlong>(FloatBits(st.quality[4])),
+      static_cast<jlong>(FloatBits(st.quality[5])),
       st.thermal, st.thermally_limited, st.platform,
-      static_cast<jlong>(ceilingBits),
+      static_cast<jlong>(FloatBits(st.ceiling)),
       st.render_distance_chunks, st.max_particles,
-      static_cast<jlong>(entityBits), static_cast<jlong>(animBits),
+      static_cast<jlong>(FloatBits(st.entity_distance)),
+      static_cast<jlong>(FloatBits(st.animation_distance)),
+      st.cull_far_entities, st.lighting_updates_per_tick, st.target_fps,
   };
-  jlongArray out = env->NewLongArray(14);
-  if (out != nullptr) env->SetLongArrayRegion(out, 0, 14, values);
+  jlongArray out = env->NewLongArray(17);
+  if (out != nullptr) env->SetLongArrayRegion(out, 0, 17, values);
   return out;
 }
 
@@ -471,19 +478,25 @@ JNIEXPORT jobjectArray JNICALL
 Java_org_chimeramc_client_preloader_BerryApi_nativeCosmeticCatalog(JNIEnv *env, jclass) {
   const pl::berry::CosmeticApiMirror *api = Cosmetic();
   jclass stringClass = env->FindClass("java/lang/String");
-  if (api == nullptr || api->list == nullptr || stringClass == nullptr) {
-    return env->NewObjectArray(0, stringClass != nullptr ? stringClass : env->FindClass("java/lang/Object"), nullptr);
+  // The Java signature is String[][]: the outer array's elements are String[],
+  // not String. Storing a String[] into a String-element array throws
+  // ArrayStoreException on the first asset.
+  jclass rowClass = env->FindClass("[Ljava/lang/String;");
+  if (api == nullptr || api->list == nullptr || stringClass == nullptr || rowClass == nullptr) {
+    jclass emptyElement = rowClass != nullptr ? rowClass
+                           : (stringClass != nullptr ? stringClass : env->FindClass("java/lang/Object"));
+    return env->NewObjectArray(0, emptyElement, nullptr);
   }
   const std::uint32_t count = api->registry_count != nullptr ? api->registry_count() : 0;
-  if (count == 0) return env->NewObjectArray(0, stringClass, nullptr);
+  if (count == 0) return env->NewObjectArray(0, rowClass, nullptr);
   std::vector<pl::berry::CosmeticAssetMirror> records(count);
   std::size_t written = 0;
   if (api->list(records.data(), records.size(), &written) != 0) {
-    return env->NewObjectArray(0, stringClass, nullptr);
+    return env->NewObjectArray(0, rowClass, nullptr);
   }
   constexpr jsize kFields = 20;
-  jobjectArray out = env->NewObjectArray(static_cast<jsize>(written), stringClass, nullptr);
-  if (out == nullptr) return env->NewObjectArray(0, stringClass, nullptr);
+  jobjectArray out = env->NewObjectArray(static_cast<jsize>(written), rowClass, nullptr);
+  if (out == nullptr) return env->NewObjectArray(0, rowClass, nullptr);
   auto num = [](double v) { char b[32]; std::snprintf(b, sizeof(b), "%g", v); return std::string(b); };
   for (jsize i = 0; i < static_cast<jsize>(written); ++i) {
     const pl::berry::CosmeticAssetMirror &r = records[static_cast<std::size_t>(i)];

@@ -66,7 +66,7 @@ bool SearchField(const char *id, char *buf, size_t cap, float width, const char 
 bool TextField(const char *id, char *buf, size_t cap, float width);
 bool Segmented(const char *id, const char *const *items, int count, int *selected, float itemWidth);
 bool TabBar(const char *id, const char *const *labels, const Icon *icons, int count, int *selected,
-            float itemWidth);
+            float itemWidth, int dimIndex = -1);
 bool ColorSwatches(const char *id, const ImU32 *colors, int count, int *selected);
 bool Dropdown(const char *id, const char *const *items, int count, int *selected, float width);
 void StatusLabel(const char *text, ImU32 color);

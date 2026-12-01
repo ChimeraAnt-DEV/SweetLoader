@@ -60,9 +60,18 @@ void Header(ImVec2 o, MenuState &s, const MenuActions &actions) {
   }
   static const char *labels[] = {"MODS", "REPLAY", "COSMETICS", "VC", "SETTINGS"};
   static const Icon icons[] = {Icon::Puzzle, Icon::Replay, Icon::Cube, Icon::Mic, Icon::Gear};
+  constexpr int kReplayTab = static_cast<int>(MenuTab::Replay);
   At(o, kSize.x * 0.5f - 280 + 40, 14);
   int tab = static_cast<int>(s.tab);
-  if (ui::TabBar("tabs", labels, icons, 5, &tab, 112)) s.tab = static_cast<MenuTab>(tab);
+  if (ui::TabBar("tabs", labels, icons, 5, &tab, 112, kReplayTab)) {
+    if (tab == kReplayTab) {
+      // The replay engine is unfinished; the tab stays reachable only as a notice.
+      s.toastTimer = 3.0f;
+      s.toast = "The replay engine is being finished so you cannot enter here yet";
+    } else {
+      s.tab = static_cast<MenuTab>(tab);
+    }
+  }
   At(o, kSize.x - 52, 16);
   static const Icon closeIcon = Icon::Close;
   if (ui::GlassButton("close", nullptr, {34, 32}, false, false, &closeIcon) && actions.onClose)
@@ -495,10 +504,28 @@ void RenderMenu(MenuState &s, const MenuActions &actions, ImVec2 display) {
   Header(o, s, actions);
   switch (s.tab) {
   case MenuTab::Mods: ModsTab(o, s, actions); break;
-  case MenuTab::Replay: ReplayTab(o, s); break;
+  case MenuTab::Replay: s.tab = MenuTab::Mods; ModsTab(o, s, actions); break;
   case MenuTab::Cosmetics: StudioTab(o, s); break;
   case MenuTab::Voice: VoiceTab(o, s); break;
   case MenuTab::Settings: SettingsTab(o, s); break;
+  }
+  if (s.toastTimer > 0.0f) {
+    s.toastTimer = std::max(0.0f, s.toastTimer - ImGui::GetIO().DeltaTime);
+    const char *msg = s.toast.empty()
+                          ? "The replay engine is being finished so you cannot enter here yet"
+                          : s.toast.c_str();
+    ImGui::PushFont(theme::GetFonts().bodyBold);
+    const float tw = ImGui::CalcTextSize(msg).x;
+    ImGui::PopFont();
+    const float w = tw + 48.0f;
+    const float x = o.x + (kSize.x - w) * 0.5f;
+    const float y = o.y + kSize.y - 64.0f;
+    // Fade out over the last third of a second so the notice does not vanish abruptly.
+    const float a = std::min(1.0f, s.toastTimer / 0.35f);
+    const int alpha = static_cast<int>(255.0f * a);
+    ui::Glass({x, y}, {x + w, y + 40}, 12, true, IM_COL32(40, 60, 120, static_cast<int>(200.0f * a)));
+    ui::TextAt({x + w * 0.5f, y + 20}, theme::GetFonts().bodyBold,
+               IM_COL32(255, 255, 255, alpha), msg, true);
   }
   ImGui::End();
   ImGui::PopStyleVar();

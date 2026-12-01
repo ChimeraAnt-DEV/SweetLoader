@@ -72,6 +72,11 @@ struct MenuState {
   bool rounded = true;
   bool animations = true;
 
+  /** Seconds left on the transient toast; 0 when none is showing. */
+  float toastTimer = 0.0f;
+  /** The toast text. Empty uses the default notice. */
+  std::string toast;
+
   // HUD-layout editor
   bool hudEditing = false;
   bool snap = true;
