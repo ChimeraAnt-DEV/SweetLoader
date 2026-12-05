@@ -168,7 +168,19 @@ echo "== MenuThemeTest =="
   "$root/src/pl/menu/MenuTheme.cpp" \
   "$here/MenuThemeTest.cpp" \
   -o "$work/MenuThemeTest"
-"$work/MenuThemeTest" "$root/../../../../src/main/res/font/inter.ttf"
+# The fixture keeps the suite self-contained. The test used to read the client's
+# app/src/main/res/font/inter.ttf, which only exists when this tree is the submodule inside the
+# app; a standalone checkout (CI) has no parent app, so that path is absent and the test failed.
+# Any valid face works, so prefer the committed fixture and keep the old path only as a fallback.
+font="$here/fixtures/bebasneue.ttf"
+if [[ ! -f "$font" ]]; then
+  font="$root/../../../../src/main/res/font/inter.ttf"
+fi
+if [[ ! -f "$font" ]]; then
+  echo "MenuThemeTest: no font fixture at $here/fixtures/bebasneue.ttf" >&2
+  exit 1
+fi
+"$work/MenuThemeTest" "$font"
 
 # The in-game Mod Menu's filter rule: pure, and the one part of the Mods tab whose failure a
 # screenshot would not show (a module silently missing looks the same as one never registered).
