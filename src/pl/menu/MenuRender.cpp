@@ -501,6 +501,17 @@ void RenderMenu(MenuState &s, const MenuActions &actions, ImVec2 display) {
   // game for no benefit on a phone-sized display.
   const ImVec2 o{(display.x - kSize.x) * 0.5f, (display.y - kSize.y) * 0.5f};
   ui::Glass(o, {o.x + kSize.x, o.y + kSize.y}, 18, true, IM_COL32(120, 150, 255, 14));
+  // Controller: the shoulder buttons cycle the tabs. The Replay tab is a notice only, so it is
+  // skipped rather than landed on.
+  if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)) {
+    const int dir = ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) ? 1 : -1;
+    constexpr int kTabCount = 5;
+    int t = static_cast<int>(s.tab);
+    do {
+      t = (t + dir + kTabCount) % kTabCount;
+    } while (t == static_cast<int>(MenuTab::Replay));
+    s.tab = static_cast<MenuTab>(t);
+  }
   Header(o, s, actions);
   switch (s.tab) {
   case MenuTab::Mods: ModsTab(o, s, actions); break;

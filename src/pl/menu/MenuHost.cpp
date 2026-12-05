@@ -6,6 +6,7 @@
 #include "pl/menu/MenuHost.hpp"
 
 #include <atomic>
+#include <cstdint>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -16,6 +17,7 @@
 
 #include "pl/Logger.hpp"
 #include "pl/menu/MenuTheme.hpp"
+#include "pl/runtime/SwapFrameBoundary.h"
 
 namespace pl::menu {
 namespace {
@@ -30,11 +32,29 @@ std::mutex g_mutex;
 std::vector<MenuModuleRow> g_catalogue;
 std::string g_emptyReason;
 std::vector<TouchInput> g_pendingTouches;
+struct PadButton {
+  int button;
+  bool down;
+};
+std::vector<PadButton> g_pendingPad;
+float g_padStickX = 0.0f;
+float g_padStickY = 0.0f;
 MenuState g_state;
 /** Events the launcher drains each frame (a toggle, a config change, a close). */
 std::vector<MenuEvent> g_events;
 
 bool g_imguiReady = false;
+
+/// Diagnostics. Written on the render thread, read from any thread.
+std::atomic<std::uint64_t> g_menuFrames{0};
+std::atomic<int> g_viewportW{0};
+std::atomic<int> g_viewportH{0};
+std::atomic<int> g_initFailures{0};
+std::atomic<const char *> g_failure{""};
+
+/// After this many failed backend initialisations the menu stops retrying every present. Each
+/// attempt creates and destroys an ImGui context, which is far too costly to repeat per frame.
+constexpr int kMaxInitFailures = 5;
 
 /// Tracks the touch pointer ImGui is following, so a move without a fresh down still maps.
 bool g_touchActive = false;
@@ -115,6 +135,44 @@ void ApplyInput(float width, float height) {
   }
 }
 
+ImGuiKey PadKey(int button) {
+  switch (button) {
+  case kPadUp: return ImGuiKey_GamepadDpadUp;
+  case kPadDown: return ImGuiKey_GamepadDpadDown;
+  case kPadLeft: return ImGuiKey_GamepadDpadLeft;
+  case kPadRight: return ImGuiKey_GamepadDpadRight;
+  case kPadActivate: return ImGuiKey_GamepadFaceDown;
+  case kPadPrevTab: return ImGuiKey_GamepadL1;
+  case kPadNextTab: return ImGuiKey_GamepadR1;
+  default: return ImGuiKey_None;
+  }
+}
+
+/// Feeds the queued controller state into ImGui's navigation. Called on the render thread.
+void ApplyPad() {
+  ImGuiIO &io = ImGui::GetIO();
+  std::vector<PadButton> buttons;
+  float sx = 0.0f;
+  float sy = 0.0f;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    buttons.swap(g_pendingPad);
+    sx = g_padStickX;
+    sy = g_padStickY;
+  }
+  for (const PadButton &b : buttons) {
+    const ImGuiKey key = PadKey(b.button);
+    if (key != ImGuiKey_None) io.AddKeyEvent(key, b.down);
+  }
+  // The stick drives the same navigation as the d-pad. ImGui applies its own repeat rate, so the
+  // axis is reported as an analogue value past a dead zone rather than as discrete presses.
+  constexpr float kDead = 0.30f;
+  io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickLeft, sx < -kDead, sx < -kDead ? -sx : 0.0f);
+  io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickRight, sx > kDead, sx > kDead ? sx : 0.0f);
+  io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickUp, sy < -kDead, sy < -kDead ? -sy : 0.0f);
+  io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickDown, sy > kDead, sy > kDead ? sy : 0.0f);
+}
+
 bool InitImGui() {
   if (g_imguiReady) return true;
   IMGUI_CHECKVERSION();
@@ -122,6 +180,11 @@ bool InitImGui() {
   ImGuiIO &io = ImGui::GetIO();
   io.IniFilename = nullptr; // no imgui.ini on the game's storage
   io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+  // Controller navigation. ImGui ignores gamepad input unless the backend also reports a gamepad,
+  // so both flags are needed. The launcher only forwards pad input while the menu is open.
+  io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+  io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+  io.ConfigNavCursorVisibleAuto = true;
   // Faces the launcher registered from the activity, before this context existed. Applied here so
   // they are in the atlas when the backend builds it, and never against a null context.
   theme::ApplyPendingFonts();
@@ -129,6 +192,7 @@ bool InitImGui() {
   if (!ImGui_ImplOpenGL3_Init(nullptr)) {
     sweetLoaderLogger.warn("Mod Menu: the GLES3 backend refused to initialise");
     ImGui::DestroyContext();
+    g_initFailures.fetch_add(1, std::memory_order_relaxed);
     return false;
   }
   g_imguiReady = true;
@@ -143,6 +207,40 @@ void InstallMenu() {
 }
 
 bool IsMenuLive() { return g_live.load(std::memory_order_relaxed); }
+
+bool IsMenuWanted() { return g_wanted.load(std::memory_order_relaxed); }
+
+MenuStatus GetStatus() {
+  MenuStatus status;
+  status.wanted = g_wanted.load(std::memory_order_relaxed);
+  status.live = g_live.load(std::memory_order_relaxed);
+  status.open = g_open.load(std::memory_order_relaxed);
+  status.imguiReady = status.live;
+  status.menuFrames = g_menuFrames.load(std::memory_order_relaxed);
+  status.viewportWidth = g_viewportW.load(std::memory_order_relaxed);
+  status.viewportHeight = g_viewportH.load(std::memory_order_relaxed);
+  const pl::runtime::SwapFrameBoundaryStats swap = pl::runtime::ReadSwapFrameBoundaryStats();
+  status.presentHookLive = swap.installed;
+  status.presents = swap.presents;
+
+  // Word the first thing that is actually wrong, in the order the chain has to succeed.
+  if (status.live) {
+    status.reason = "";
+  } else if (!status.wanted) {
+    status.reason = "the launcher has not asked for the menu yet";
+  } else if (!status.presentHookLive) {
+    status.reason = "no present hook (libEGL not found, or the game is using Vulkan)";
+  } else if (status.presents == 0) {
+    status.reason = "the present hook is installed but no frame has been presented yet";
+  } else if (status.menuFrames == 0) {
+    status.reason = "the present hook runs but the menu frame was never called";
+  } else {
+    const char *failure = g_failure.load(std::memory_order_relaxed);
+    status.reason = (failure != nullptr && failure[0] != '\0') ? failure
+                                                               : "the menu is still starting";
+  }
+  return status;
+}
 
 bool IsOpen() { return g_open.load(std::memory_order_relaxed); }
 
@@ -165,6 +263,18 @@ void PushTouch(const TouchInput &touch) {
 
 void PushBack() { g_backPressed.store(true, std::memory_order_relaxed); }
 
+void PushPadButton(int button, bool down) {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  if (g_pendingPad.size() > 64) return; // a stalled frame must not queue unbounded input
+  g_pendingPad.push_back(PadButton{button, down});
+}
+
+void PushPadStick(float x, float y) {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  g_padStickX = x;
+  g_padStickY = y;
+}
+
 bool RegisterFont(theme::FontRole role, const void *data, int size) {
   // Sizes match the pack's roles: body 15, bold 13, title 19, display 17.
   const float px = role == theme::FontRole::BodyBold ? 13.0f
@@ -182,10 +292,31 @@ std::vector<MenuEvent> DrainEvents() {
 }
 
 void Frame(float viewportWidth, float viewportHeight) {
-  if (!g_wanted.load(std::memory_order_relaxed)) return;
-  if (viewportWidth <= 0.0f || viewportHeight <= 0.0f) return;
-  if (!InitImGui()) return;
-  g_live.store(true, std::memory_order_relaxed);
+  g_menuFrames.fetch_add(1, std::memory_order_relaxed);
+  if (!g_wanted.load(std::memory_order_relaxed)) {
+    g_failure.store("the launcher has not asked for the menu yet", std::memory_order_relaxed);
+    return;
+  }
+  g_viewportW.store(static_cast<int>(viewportWidth), std::memory_order_relaxed);
+  g_viewportH.store(static_cast<int>(viewportHeight), std::memory_order_relaxed);
+  if (viewportWidth <= 0.0f || viewportHeight <= 0.0f) {
+    g_failure.store("the GL viewport is 0x0 at present time", std::memory_order_relaxed);
+    return;
+  }
+  if (!g_imguiReady && g_initFailures.load(std::memory_order_relaxed) >= kMaxInitFailures) {
+    g_failure.store("the GLES3 backend refused to initialise (gave up after repeated tries)",
+                    std::memory_order_relaxed);
+    return;
+  }
+  if (!InitImGui()) {
+    g_failure.store("the GLES3 backend refused to initialise", std::memory_order_relaxed);
+    return;
+  }
+  g_failure.store("", std::memory_order_relaxed);
+  if (!g_live.exchange(true, std::memory_order_relaxed)) {
+    sweetLoaderLogger.info("Mod Menu: live on the first present frame ({}x{})",
+                           static_cast<int>(viewportWidth), static_cast<int>(viewportHeight));
+  }
 
   const bool open = g_open.load(std::memory_order_relaxed);
   if (!open) {
@@ -195,11 +326,15 @@ void Frame(float viewportWidth, float viewportHeight) {
     // does not replay when the menu next opens.
     std::lock_guard<std::mutex> lock(g_mutex);
     g_pendingTouches.clear();
+    g_pendingPad.clear();
+    g_padStickX = 0.0f;
+    g_padStickY = 0.0f;
     g_backPressed.store(false, std::memory_order_relaxed);
     return;
   }
 
   ApplyInput(viewportWidth, viewportHeight);
+  ApplyPad();
 
   // Copy the catalogue under the lock, then render from the copy: the render thread must not hold
   // the launcher's mutex for the length of a frame.

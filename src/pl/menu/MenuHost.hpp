@@ -62,6 +62,29 @@ void InstallMenu();
 /** @brief True once the menu's ImGui context and GLES backend are up. */
 bool IsMenuLive();
 
+/** @brief True once the launcher has asked for the menu ({@link InstallMenu} was called). */
+bool IsMenuWanted();
+
+/**
+ * @brief A snapshot of why the menu is or is not up, for diagnostics and for the launcher to word
+ * an honest message instead of a generic "not available".
+ */
+struct MenuStatus {
+  bool wanted = false;
+  bool presentHookLive = false;
+  bool imguiReady = false;
+  bool live = false;
+  bool open = false;
+  std::uint64_t presents = 0;   ///< Presents the engine hook has seen.
+  std::uint64_t menuFrames = 0; ///< Times Frame() was called.
+  int viewportWidth = 0;
+  int viewportHeight = 0;
+  const char *reason = "";      ///< Why the menu is not live, or "" when it is.
+};
+
+/** @brief Reads the current status. Any thread. */
+MenuStatus GetStatus();
+
 /**
  * @brief Runs one menu frame on the render thread with the GL context current.
  *
@@ -78,6 +101,26 @@ void PushTouch(const TouchInput &touch);
 
 /** @brief Queues a back/close request for the next frame. Launcher thread. */
 void PushBack();
+
+/**
+ * @brief Queues a controller button for the next frame. Launcher thread.
+ *
+ * @param button one of the {@code kPad*} codes below.
+ * @param down   true on press, false on release.
+ */
+void PushPadButton(int button, bool down);
+
+/** @brief Sets the left stick for navigation, each axis in [-1, 1]. Launcher thread. */
+void PushPadStick(float x, float y);
+
+/** Controller button codes shared with the launcher (see PreloaderMenu.PAD_*). */
+constexpr int kPadUp = 0;
+constexpr int kPadDown = 1;
+constexpr int kPadLeft = 2;
+constexpr int kPadRight = 3;
+constexpr int kPadActivate = 4;   ///< A / Cross: press the focused control.
+constexpr int kPadPrevTab = 8;    ///< L1 / LB.
+constexpr int kPadNextTab = 9;    ///< R1 / RB.
 
 /** @brief Opens or closes the menu. Launcher thread. */
 void SetOpen(bool open);

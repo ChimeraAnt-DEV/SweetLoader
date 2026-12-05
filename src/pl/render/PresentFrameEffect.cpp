@@ -30,6 +30,7 @@
 #include <cstdint>
 
 #include "pl/Logger.hpp"
+#include "pl/menu/MenuGate.hpp"
 #include "pl/menu/MenuHost.hpp"
 #include "pl/render/GlesProbe.hpp"
 #include "pl/runtime/SwapFrameBoundary.h"
@@ -412,7 +413,14 @@ void OnPresentBoundary() {
   // The in-game Mod Menu draws here too, before the effects: the menu's ImGui frame must render into
   // the back buffer the engine is about to present, and it runs whether or not any present-frame
   // effect is enabled, so it is the first thing the boundary does.
-  if (pl::menu::IsOpen() || pl::menu::IsMenuLive()) {
+  //
+  // The gate is "wanted OR open OR live", not "open OR live". A menu only becomes live inside
+  // Frame() and only opens once it is live, so a gate without `wanted` can never run the first
+  // frame: the context is never created, the menu never goes live, and the launcher shows
+  // "not available" forever. `wanted` is what the launcher sets (InstallMenu) to start the lazy
+  // initialisation.
+  if (pl::menu::ShouldRunMenuFrame(pl::menu::IsMenuWanted(), pl::menu::IsOpen(),
+                                   pl::menu::IsMenuLive())) {
     const GlesFunctions menuGles = ResolveGles();
     if (menuGles.usable()) {
       // The menu frame runs inside the engine's present path, so it must restore every piece of
