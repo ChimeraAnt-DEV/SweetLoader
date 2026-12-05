@@ -33,6 +33,12 @@ bool Hit(const char *id, ImVec2 pos, ImVec2 size, bool *hovered, bool *held) {
   const bool pressed = ImGui::InvisibleButton(id, size);
   *hovered = ImGui::IsItemHovered();
   *held = ImGui::IsItemActive();
+  // Controller / keyboard navigation: every control shares this hit target, so one ring here gives
+  // the whole kit a visible focus. It only shows while navigation is active, never for a touch.
+  if (ImGui::IsItemFocused() && ImGui::GetIO().NavVisible) {
+    DL()->AddRect(ImVec2(pos.x - 3.0f, pos.y - 3.0f), ImVec2(pos.x + size.x + 3.0f, pos.y + size.y + 3.0f),
+                  IM_COL32(224, 162, 74, 255), 10.0f, 0, 2.0f);
+  }
   return pressed;
 }
 

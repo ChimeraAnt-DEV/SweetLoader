@@ -310,6 +310,11 @@ compile_run RuleProbeTest \
 compile_run FramePacingTest \
   "$here/FramePacingTest.cpp"
 
+# The rule that decides when the present hook runs a Mod Menu frame. Pure header. Regression for the
+# deadlock where the menu could never go live because the hook only ran it once it was open or live.
+compile_run MenuFrameGateTest \
+  "$here/MenuFrameGateTest.cpp"
+
 # The frame-boundary clock that replaced the "gap beyond one second" rule, which froze the render tick
 # during play and starved cape/pet physics. Pure header.
 compile_run FrameTickClockTest \

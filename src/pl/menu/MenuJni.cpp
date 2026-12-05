@@ -15,6 +15,8 @@
 #include <nlohmann/json.hpp>
 
 #include "pl/Logger.hpp"
+#include <cstdio>
+
 #include "pl/menu/MenuHost.hpp"
 #include "pl/menu/MenuTheme.hpp"
 #include "pl/runtime/SafeJni.hpp"
@@ -70,6 +72,22 @@ Java_org_chimeramc_client_preloader_PreloaderMenu_nativeInstallMenu(JNIEnv *, jc
   pl::menu::InstallMenu();
 }
 
+JNIEXPORT jstring JNICALL
+Java_org_chimeramc_client_preloader_PreloaderMenu_nativeMenuStatus(JNIEnv *env, jclass) {
+  const pl::menu::MenuStatus s = pl::menu::GetStatus();
+  // The reason strings are fixed literals with no quote or backslash, so they embed as-is.
+  char buffer[512];
+  std::snprintf(buffer, sizeof buffer,
+                "{\"wanted\":%s,\"hook\":%s,\"imgui\":%s,\"live\":%s,\"open\":%s,"
+                "\"presents\":%llu,\"frames\":%llu,\"w\":%d,\"h\":%d,\"reason\":\"%s\"}",
+                s.wanted ? "true" : "false", s.presentHookLive ? "true" : "false",
+                s.imguiReady ? "true" : "false", s.live ? "true" : "false",
+                s.open ? "true" : "false", static_cast<unsigned long long>(s.presents),
+                static_cast<unsigned long long>(s.menuFrames), s.viewportWidth, s.viewportHeight,
+                s.reason);
+  return env->NewStringUTF(buffer);
+}
+
 JNIEXPORT jboolean JNICALL
 Java_org_chimeramc_client_preloader_PreloaderMenu_nativeIsMenuLive(JNIEnv *, jclass) {
   return pl::menu::IsMenuLive() ? JNI_TRUE : JNI_FALSE;
@@ -97,6 +115,18 @@ Java_org_chimeramc_client_preloader_PreloaderMenu_nativePushTouch(
   touch.viewportWidth = static_cast<float>(viewportWidth);
   touch.viewportHeight = static_cast<float>(viewportHeight);
   pl::menu::PushTouch(touch);
+}
+
+JNIEXPORT void JNICALL
+Java_org_chimeramc_client_preloader_PreloaderMenu_nativePushPadButton(JNIEnv *, jclass,
+                                                                      jint button, jboolean down) {
+  pl::menu::PushPadButton(static_cast<int>(button), down == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_org_chimeramc_client_preloader_PreloaderMenu_nativePushPadStick(JNIEnv *, jclass, jfloat x,
+                                                                     jfloat y) {
+  pl::menu::PushPadStick(static_cast<float>(x), static_cast<float>(y));
 }
 
 JNIEXPORT void JNICALL
