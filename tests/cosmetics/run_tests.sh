@@ -236,6 +236,20 @@ echo "== VtableResolveTest =="
   -o "$work/VtableResolveTest"
 "$work/VtableResolveTest"
 
+# Hook installation must be atomic: two mods hooking the same function as they load must not both
+# patch the prologue. This compiles the real Hook.cpp against a fake GlossHook that counts installs
+# and races eight threads onto one scratch target; exactly one backend install may happen per round.
+# Hand-compiled for the same reason as VtableResolveTest: Hook.cpp includes the Android-only Gloss.h
+# and Logger.hpp includes <android/log.h>, so tests/host-shims must precede -Isrc/-Iinclude.
+echo "== HookConcurrencyTest =="
+"$cxx" -std=c++20 -O1 -g -DFMT_HEADER_ONLY \
+  -I"$here/../host-shims" -I"$root/include" -I"$root/src" -I"$fmt_include" \
+  "$root/src/pl/memory/Hook.cpp" \
+  "$root/src/pl/memory/HookTarget.cpp" \
+  "$here/HookConcurrencyTest.cpp" \
+  -ldl -pthread -o "$work/HookConcurrencyTest"
+"$work/HookConcurrencyTest"
+
 # The input bridge's callback snapshot is a pure header, so it needs no source file of its own.
 compile_run CallbackSnapshotTest \
   "$here/CallbackSnapshotTest.cpp"
@@ -304,6 +318,18 @@ compile_run CapturedImageSlotTest \
 
 compile_run JniAttachTest \
   "$here/JniAttachTest.cpp"
+
+# The JNI catalog builders create one string per field/preset; without DeleteLocalRef a large
+# catalog exhausts the 512-entry local reference table and ART aborts. This compiles the real
+# BerryApiJni.cpp against a counting stub jni.h and asserts the live count stays at the returned
+# array for any size. -ffunction-sections + --gc-sections drop the file's other JNI entries, so the
+# test does not have to stub the whole BerryAPI surface.
+echo "== BerryApiJniLocalRefTest =="
+"$cxx" -std=c++20 -O1 -g -ffunction-sections -fdata-sections \
+  -I"$here/jni-stub" -I"$root/include" -I"$root/src" \
+  "$root/src/pl/runtime/BerryApiJni.cpp" "$here/BerryApiJniLocalRefTest.cpp" \
+  -Wl,--gc-sections -o "$work/BerryApiJniLocalRefTest"
+"$work/BerryApiJniLocalRefTest"
 
 compile_run SnapshotChannelTest \
   "$here/SnapshotChannelTest.cpp" -pthread

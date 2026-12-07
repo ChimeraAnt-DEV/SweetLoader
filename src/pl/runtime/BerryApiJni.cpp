@@ -482,21 +482,29 @@ Java_org_chimeramc_client_preloader_BerryApi_nativeCosmeticCatalog(JNIEnv *env, 
   // not String. Storing a String[] into a String-element array throws
   // ArrayStoreException on the first asset.
   jclass rowClass = env->FindClass("[Ljava/lang/String;");
+  // Every early exit goes through here so the FindClass refs never outlive the call.
+  auto emptyArray = [&]() -> jobjectArray {
+    jclass element = rowClass != nullptr ? rowClass
+                     : (stringClass != nullptr ? stringClass : env->FindClass("java/lang/Object"));
+    jobjectArray empty = env->NewObjectArray(0, element, nullptr);
+    if (element != rowClass && element != stringClass) env->DeleteLocalRef(element);
+    if (stringClass != nullptr) env->DeleteLocalRef(stringClass);
+    if (rowClass != nullptr) env->DeleteLocalRef(rowClass);
+    return empty;
+  };
   if (api == nullptr || api->list == nullptr || stringClass == nullptr || rowClass == nullptr) {
-    jclass emptyElement = rowClass != nullptr ? rowClass
-                           : (stringClass != nullptr ? stringClass : env->FindClass("java/lang/Object"));
-    return env->NewObjectArray(0, emptyElement, nullptr);
+    return emptyArray();
   }
   const std::uint32_t count = api->registry_count != nullptr ? api->registry_count() : 0;
-  if (count == 0) return env->NewObjectArray(0, rowClass, nullptr);
+  if (count == 0) return emptyArray();
   std::vector<pl::berry::CosmeticAssetMirror> records(count);
   std::size_t written = 0;
   if (api->list(records.data(), records.size(), &written) != 0) {
-    return env->NewObjectArray(0, rowClass, nullptr);
+    return emptyArray();
   }
   constexpr jsize kFields = 20;
   jobjectArray out = env->NewObjectArray(static_cast<jsize>(written), rowClass, nullptr);
-  if (out == nullptr) return env->NewObjectArray(0, rowClass, nullptr);
+  if (out == nullptr) return emptyArray();
   auto num = [](double v) { char b[32]; std::snprintf(b, sizeof(b), "%g", v); return std::string(b); };
   for (jsize i = 0; i < static_cast<jsize>(written); ++i) {
     const pl::berry::CosmeticAssetMirror &r = records[static_cast<std::size_t>(i)];
@@ -510,10 +518,18 @@ Java_org_chimeramc_client_preloader_BerryApi_nativeCosmeticCatalog(JNIEnv *env, 
     if (record == nullptr) continue;
     for (jsize f = 0; f < kFields; ++f) {
       jstring s = env->NewStringUTF(fields[f].c_str());
-      if (s != nullptr) env->SetObjectArrayElement(record, f, s);
+      if (s != nullptr) {
+        env->SetObjectArrayElement(record, f, s);
+        // The array now holds its own reference; release the local one so a large catalog stays
+        // within the 512-entry local reference table instead of aborting the VM mid-build.
+        env->DeleteLocalRef(s);
+      }
     }
     env->SetObjectArrayElement(out, i, record);
+    env->DeleteLocalRef(record);
   }
+  env->DeleteLocalRef(stringClass);
+  env->DeleteLocalRef(rowClass);
   return out;
 }
 
@@ -613,27 +629,39 @@ JNIEXPORT jobjectArray JNICALL
 Java_org_chimeramc_client_preloader_BerryApi_nativeCosmeticPresetNames(JNIEnv *env, jclass) {
   jclass stringClass = env->FindClass("java/lang/String");
   const pl::berry::CosmeticApiMirror *api = Cosmetic();
+  // Every early exit goes through here so the FindClass ref never outlives the call.
+  auto emptyArray = [&]() -> jobjectArray {
+    jclass element = stringClass != nullptr ? stringClass : env->FindClass("java/lang/Object");
+    jobjectArray empty = env->NewObjectArray(0, element, nullptr);
+    if (element != stringClass) env->DeleteLocalRef(element);
+    if (stringClass != nullptr) env->DeleteLocalRef(stringClass);
+    return empty;
+  };
   if (api == nullptr || api->preset_names == nullptr) {
-    return env->NewObjectArray(0, stringClass != nullptr ? stringClass : env->FindClass("java/lang/Object"), nullptr);
+    return emptyArray();
   }
   const std::uint32_t presetCount = api->stats != nullptr ? [&] {
     pl::berry::CosmeticStatsMirror st{};
     api->stats(&st);
     return st.preset_count;
   }() : 0;
-  if (presetCount == 0) return env->NewObjectArray(0, stringClass, nullptr);
+  if (presetCount == 0) return emptyArray();
   constexpr std::size_t kNameCap = 128;
   std::vector<char> names(static_cast<std::size_t>(presetCount) * kNameCap, '\0');
   std::size_t written = 0;
   if (api->preset_names(names.data(), kNameCap, presetCount, &written) != 0) {
-    return env->NewObjectArray(0, stringClass, nullptr);
+    return emptyArray();
   }
   jobjectArray out = env->NewObjectArray(static_cast<jsize>(written), stringClass, nullptr);
-  if (out == nullptr) return env->NewObjectArray(0, stringClass, nullptr);
+  if (out == nullptr) return emptyArray();
   for (jsize i = 0; i < static_cast<jsize>(written); ++i) {
     jstring s = FixedString(env, names.data() + static_cast<std::size_t>(i) * kNameCap, kNameCap);
-    if (s != nullptr) env->SetObjectArrayElement(out, i, s);
+    if (s != nullptr) {
+      env->SetObjectArrayElement(out, i, s);
+      env->DeleteLocalRef(s);
+    }
   }
+  env->DeleteLocalRef(stringClass);
   return out;
 }
 

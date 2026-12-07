@@ -24,6 +24,10 @@ pub const MAX_ENTRIES: usize = 4096;
 /// The most bytes an archive may expand to. A zip bomb is bounded by this before it is written.
 pub const MAX_UNCOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
 
+/// The most a single entry may expand to. A package is a handful of libraries and assets; 64 MB is
+/// generous for any one file, and the cap stops one entry consuming the whole archive budget.
+pub const MAX_UNCOMPRESSED_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
 /// The most bytes an archive file may be. The whole file is read into memory to parse it.
 pub const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
 
@@ -297,6 +301,28 @@ fn extract_with_limit(
     limit: u64,
     is_cancelled: &dyn Fn() -> bool,
 ) -> Result<PathBuf> {
+    extract_with_limits(
+        archive_path,
+        sandbox_root,
+        id,
+        native_libs,
+        limit,
+        MAX_UNCOMPRESSED_FILE_BYTES,
+        is_cancelled,
+    )
+}
+
+/// [`extract_with_limit`] with an explicit per-entry budget as well, so the per-file bound is
+/// testable without a 64 MB fixture.
+fn extract_with_limits(
+    archive_path: &str,
+    sandbox_root: &str,
+    id: &str,
+    native_libs: &[String],
+    limit: u64,
+    file_limit: u64,
+    is_cancelled: &dyn Fn() -> bool,
+) -> Result<PathBuf> {
     crate::manifest::validate_id(id)?;
     let mut archive = open_archive(archive_path)?;
 
@@ -345,10 +371,13 @@ fn extract_with_limit(
         }
         // Bound the write by the *remaining* budget, not the entry's declared size: that size is
         // attacker-controlled, so a package that lies about it must still be stopped. The entry is
-        // streamed to disk through `take(remaining + 1)`, so at most one byte past the budget is
-        // ever produced and an oversized entry is refused without buffering it whole.
+        // streamed to disk through `take(entry_cap + 1)`, so at most one byte past the budget is
+        // ever produced and an oversized entry is refused without buffering it whole. The per-entry
+        // cap is the smaller of what is left in the archive budget and the per-file quota, so one
+        // entry can neither consume the whole archive budget nor exceed the file limit.
         let remaining = limit.saturating_sub(total);
-        let mut limited = (&mut file).take(remaining + 1);
+        let entry_cap = remaining.min(file_limit);
+        let mut limited = (&mut file).take(entry_cap.saturating_add(1));
         let written = match copy_to_file(&mut limited, &destination) {
             Ok(bytes) => bytes,
             Err(e) => {
@@ -356,9 +385,9 @@ fn extract_with_limit(
                 return Err(Error::new(format!("could not decompress {name}: {e}")));
             }
         };
-        if written > remaining {
+        if written > entry_cap {
             let _ = fs::remove_dir_all(&stage);
-            return Err(Error::new("the package expands beyond the size limit"));
+            return Err(Error::new("an entry expands beyond the size limit"));
         }
         total += written;
     }
@@ -518,6 +547,56 @@ mod tests {
             !sandbox.join(".example.extracting").exists(),
             "a refused package must leave no staging directory behind"
         );
+    }
+
+    #[test]
+    fn a_single_entry_over_the_per_file_budget_is_refused() {
+        // The archive budget is generous (1 MiB) but the per-file quota is 1 KiB: a 4 KiB entry
+        // must still be refused, so one entry cannot consume the whole budget or exceed the file
+        // limit. This is the per-file half of the zip-bomb bound.
+        let dir = temp_dir("per-file");
+        let archive = write_archive(&dir, &vec![0u8; 4096]);
+        let sandbox = dir.join("sandbox");
+        let error = extract_with_limits(
+            archive.to_str().unwrap(),
+            sandbox.to_str().unwrap(),
+            "example",
+            &["lib/x.so".to_string()],
+            1024 * 1024,
+            1024,
+            &|| false,
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("size limit"),
+            "the refusal should name the size limit: {error}"
+        );
+        assert!(
+            !sandbox.join("example").exists(),
+            "a refused package must leave no extracted mod behind"
+        );
+        assert!(
+            !sandbox.join(".example.extracting").exists(),
+            "a refused package must leave no staging directory behind"
+        );
+    }
+
+    #[test]
+    fn an_entry_at_the_per_file_budget_extracts() {
+        let dir = temp_dir("per-file-ok");
+        let archive = write_archive(&dir, &vec![7u8; 512]);
+        let sandbox = dir.join("sandbox");
+        let target = extract_with_limits(
+            archive.to_str().unwrap(),
+            sandbox.to_str().unwrap(),
+            "example",
+            &["lib/x.so".to_string()],
+            1024 * 1024,
+            512,
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(fs::read(target.join("lib/x.so")).unwrap().len(), 512);
     }
 
     #[test]
