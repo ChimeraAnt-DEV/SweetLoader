@@ -75,13 +75,23 @@ void Glass(ImVec2 a, ImVec2 b, float r, bool shadow, ImU32 tint) {
                        IM_COL32(0, 0, 8, 16), r + e);
     }
   }
-  d->AddRectFilled(a, b, IM_COL32(12, 22, 56, 238), r); // frosted navy base
-  d->AddRectFilled(a, b, tint, r);                      // tint
-  d->AddRectFilled(a, ImVec2(b.x, a.y + (b.y - a.y) * 0.42f), IM_COL32(255, 255, 255, 14), r,
+  const theme::Appearance &ap = theme::GetAppearance();
+  const int baseAlpha = theme::PanelAlpha();
+  const ImU32 panel = theme::colour::Navy();
+  if (baseAlpha < 200) {
+    // A see-through panel lets a bright scene wash the text out. A dark layer under it keeps the
+    // effective background dark enough to read, without losing the glass look.
+    d->AddRectFilled(a, b, (theme::colour::Abyss() & 0x00FFFFFFu) |
+                               (static_cast<ImU32>((200 - baseAlpha) * 0.7f) << IM_COL32_A_SHIFT), r);
+  }
+  d->AddRectFilled(a, b, (panel & 0x00FFFFFFu) | (static_cast<ImU32>(baseAlpha) << IM_COL32_A_SHIFT), r);
+  d->AddRectFilled(a, b, tint, r); // tint
+  d->AddRectFilled(a, ImVec2(b.x, a.y + (b.y - a.y) * 0.42f),
+                   IM_COL32(255, 255, 255, ap.glassOn ? 32 : 14), r,
                    ImDrawFlags_RoundCornersTop); // sheen
-  d->AddRect(a, b, IM_COL32(255, 255, 255, 40), r, 0, 1.0f); // hairline border
+  d->AddRect(a, b, IM_COL32(255, 255, 255, ap.glassOn ? 76 : 40), r, 0, 1.0f); // hairline border
   d->AddLine(ImVec2(a.x + r, a.y + 0.5f), ImVec2(b.x - r, a.y + 0.5f),
-             IM_COL32(255, 255, 255, 70)); // top light
+             IM_COL32(255, 255, 255, ap.glassOn ? 110 : 70)); // top light
 }
 
 void Hairline(float x0, float x1, float y) {

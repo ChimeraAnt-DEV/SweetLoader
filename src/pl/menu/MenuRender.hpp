@@ -98,6 +98,10 @@ struct MenuActions {
   std::function<void(const std::string &stableKey)> onToggleFavorite;
   std::function<void()> onClose;
   std::function<void()> onRequestCatalogue;
+  /** The player changed the appearance; the argument is theme::EncodeAppearance(). */
+  std::function<void(const std::string &encoded)> onSetAppearance;
+  /** The player asked to edit the HUD layout. */
+  std::function<void()> onEditHud;
 };
 
 /**

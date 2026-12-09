@@ -42,7 +42,7 @@ struct InputFrame {
 };
 
 /** What a menu interaction asks the launcher to do. */
-enum class MenuEventKind { ToggleModule, SetConfig, ToggleFavorite, Close };
+enum class MenuEventKind { ToggleModule, SetConfig, ToggleFavorite, Close, Appearance, EditHud };
 
 /** One queued interaction. For {@link MenuEventKind::SetConfig}, {@code value} is "key=value". */
 struct MenuEvent {
@@ -61,6 +61,14 @@ void InstallMenu();
 
 /** @brief True once the menu's ImGui context and GLES backend are up. */
 bool IsMenuLive();
+
+/**
+ * @brief Applies saved appearance settings (the {@code theme::EncodeAppearance} form).
+ *
+ * <p>The launcher pushes the player's saved choice when it installs the menu. Safe from any thread
+ * before the first frame; the colours are plain integers read live by the render thread.
+ */
+bool SetAppearance(const std::string &encoded);
 
 /** @brief True once the launcher has asked for the menu ({@link InstallMenu} was called). */
 bool IsMenuWanted();

@@ -353,6 +353,17 @@ compile_run FramePacingTest \
 compile_run MenuFrameGateTest \
   "$here/MenuFrameGateTest.cpp"
 
+# The Mod Menu's appearance settings: the saved form, the clamps and the light-or-dark text rule.
+# MenuTheme.cpp needs ImGui's core (a style, an ImColor), which is plain C++ and builds on the host.
+compile_run MenuAppearanceTest \
+  -I"$root/third_party/imgui" \
+  "$here/MenuAppearanceTest.cpp" \
+  "$root/src/pl/menu/MenuTheme.cpp" \
+  "$root/third_party/imgui/imgui.cpp" \
+  "$root/third_party/imgui/imgui_draw.cpp" \
+  "$root/third_party/imgui/imgui_tables.cpp" \
+  "$root/third_party/imgui/imgui_widgets.cpp"
+
 # The frame-boundary clock that replaced the "gap beyond one second" rule, which froze the render tick
 # during play and starved cape/pet physics. Pure header.
 compile_run FrameTickClockTest \

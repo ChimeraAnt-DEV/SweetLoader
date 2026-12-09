@@ -83,6 +83,13 @@ MenuActions BuildActions() {
   // launcher ignored that event, so the X did nothing at all: only the back path (g_backPressed)
   // actually cleared g_open. The event is still queued so the launcher can react (hide the
   // compatibility menu, update the open button), but the native menu is already closed here.
+  // The player changed the appearance: the menu already shows it, the launcher saves it.
+  actions.onSetAppearance = [](const std::string &encoded) {
+    PushEvent(MenuEvent{MenuEventKind::Appearance, "appearance", encoded});
+  };
+  // The player asked for the HUD layout editor, which the launcher owns (the HUD modules are its
+  // own overlays).
+  actions.onEditHud = []() { PushEvent(MenuEvent{MenuEventKind::EditHud, "hud_editor", ""}); };
   actions.onClose = []() {
     g_open.store(false, std::memory_order_relaxed);
     PushEvent(MenuEvent{MenuEventKind::Close, "", ""});
@@ -216,6 +223,8 @@ void InstallMenu() {
 bool IsMenuLive() { return g_live.load(std::memory_order_relaxed); }
 
 bool IsMenuWanted() { return g_wanted.load(std::memory_order_relaxed); }
+
+bool SetAppearance(const std::string &encoded) { return theme::DecodeAppearance(encoded); }
 
 MenuStatus GetStatus() {
   MenuStatus status;

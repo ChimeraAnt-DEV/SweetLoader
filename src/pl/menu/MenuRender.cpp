@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 
@@ -407,51 +408,129 @@ void VoiceTab(ImVec2 o, MenuState &s) {
 }
 
 // ---- Settings ---------------------------------------------------------------------------------
-void SettingsTab(ImVec2 o, MenuState &s) {
+// Every control on this tab used to be dead: the toggles, sliders and swatches wrote into a
+// MenuState field that nothing else read, and none of it was saved. They are replaced by settings
+// that act: an accent colour, a panel colour, a glass option and the text contrast, all applied to
+// the menu immediately and saved by the launcher, plus the entry to the HUD layout editor.
+void SettingsTab(ImVec2 o, MenuState &, const MenuActions &actions) {
+  theme::Appearance &ap = theme::GetAppearance();
   const float cw = (kSize.x - 84) * 0.5f;
   const ImVec2 l{o.x + 28, o.y + 84}, r{l.x + cw + 28, l.y};
   ui::Glass(l, {l.x + cw, o.y + kSize.y - 28}, 16, false);
   ui::Glass(r, {r.x + cw, o.y + kSize.y - 28}, 16, false);
-  Title(l, 22, 30, "General");
-  struct Row {
-    const char *t;
-    bool *v;
-  } rows[] = {{"Auto-join last server", &s.autoJoin},
-              {"Show module toggles in chat", &s.chatToggles},
-              {"Notifications", &s.notifications},
-              {"Smooth camera", &s.smoothCamera}};
-  for (int i = 0; i < 4; ++i) {
-    ui::TextAt({l.x + 22, l.y + 76 + i * 46}, theme::GetFonts().body, theme::colour::Text(),
-               rows[i].t);
-    ImGui::SetCursorScreenPos({l.x + cw - 62, l.y + 65 + i * 46});
-    char id[16];
-    std::snprintf(id, sizeof id, "g%d", i);
-    ui::Toggle(id, rows[i].v);
+  const ImFont *body = theme::GetFonts().body;
+  bool changed = false;
+
+  Title(l, 22, 30, "Appearance");
+
+  // Accent presets. A custom colour from the maker simply selects nothing here.
+  static const std::uint32_t kPresets[] = {0xF5A742, 0x4A78FF, 0x2FD36B, 0xFF5468, 0x966EFF, 0xFFFFFF};
+  ImU32 presetColours[6];
+  int selectedPreset = -1;
+  for (int i = 0; i < 6; ++i) {
+    presetColours[i] = IM_COL32((kPresets[i] >> 16) & 255, (kPresets[i] >> 8) & 255, kPresets[i] & 255, 255);
+    if (kPresets[i] == ap.accentRgb) selectedPreset = i;
   }
-  ui::TextAt({l.x + 22, l.y + 276}, theme::GetFonts().body, theme::colour::Text(), "Menu scale");
-  ImGui::SetCursorScreenPos({l.x + 22, l.y + 293});
+  ui::TextAt({l.x + 22, l.y + 76}, const_cast<ImFont *>(body), theme::colour::Text(), "Accent colour");
+  ImGui::SetCursorScreenPos({l.x + cw - 22 - 6 * 32, l.y + 64});
+  if (ui::ColorSwatches("ac", presetColours, 6, &selectedPreset) && selectedPreset >= 0) {
+    ap.accentRgb = kPresets[selectedPreset];
+    changed = true;
+  }
+
+  ui::TextAt({l.x + 22, l.y + 128}, const_cast<ImFont *>(body), theme::colour::Text(), "Glassmorphism");
+  ImGui::SetCursorScreenPos({l.x + cw - 62, l.y + 117});
+  if (ui::Toggle("glass_on", &ap.glassOn)) changed = true;
+
+  ui::TextAt({l.x + 22, l.y + 172}, const_cast<ImFont *>(body),
+             ap.glassOn ? theme::colour::Text() : theme::colour::Text3(), "Glass intensity");
+  ImGui::SetCursorScreenPos({l.x + 22, l.y + 192});
   ImGui::PushItemWidth(cw - 44);
-  ui::Slider("ms", &s.menuScale, 0, 1);
+  float glass = static_cast<float>(ap.glassPercent) / 100.0f;
+  if (ui::Slider("glass_amt", &glass, 0.0f, 1.0f) && ap.glassOn) {
+    ap.glassPercent = static_cast<int>(glass * 100.0f + 0.5f);
+    changed = true;
+  }
   ImGui::PopItemWidth();
-  Title(r, 22, 30, "Appearance");
-  ui::TextAt({r.x + 22, r.y + 76}, theme::GetFonts().body, theme::colour::Text(), "Accent color");
-  ImGui::SetCursorScreenPos({r.x + cw - 22 - 160, r.y + 64});
-  ui::ColorSwatches("ac", kSwatches + 1, 5, &s.accent);
-  ui::TextAt({r.x + 22, r.y + 122}, theme::GetFonts().body, theme::colour::Text(), "Blur strength");
-  ImGui::SetCursorScreenPos({r.x + 22, r.y + 140});
-  ImGui::PushItemWidth(cw - 44);
-  ui::Slider("bl", &s.blur, 0, 1);
-  ImGui::PopItemWidth();
-  ui::TextAt({r.x + 22, r.y + 192}, theme::GetFonts().body, theme::colour::Text(), "Language");
-  ImGui::SetCursorScreenPos({r.x + cw - 22 - 190, r.y + 174});
-  static const char *langs[] = {"English (US)", "Espanol", "Francais", "Deutsch"};
-  ui::Dropdown("lang", langs, 4, &s.language, 190);
-  ImGui::SetCursorScreenPos({r.x + 22, r.y + 250});
-  ui::CheckBox("rc", "Rounded corners", &s.rounded);
-  ImGui::SetCursorScreenPos({r.x + 22, r.y + 290});
-  ui::CheckBox("an", "Animations", &s.animations);
-  ImGui::SetCursorScreenPos({r.x + 22, r.y + 340});
-  ui::GlassButton("rst", "Reset client", {160, 36}, true);
+
+  ui::TextAt({l.x + 22, l.y + 244}, const_cast<ImFont *>(body), theme::colour::Text(), "Text contrast");
+  ImGui::SetCursorScreenPos({l.x + cw - 22 - 3 * 78 - 8, l.y + 232});
+  static const char *kModes[] = {"Auto", "Light", "Dark"};
+  if (ui::Segmented("tmode", kModes, 3, &ap.textMode, 78)) changed = true;
+
+  ImGui::SetCursorScreenPos({l.x + 22, l.y + 316});
+  if (ui::PrimaryButton("hud_edit", "Edit HUD layout", {cw - 44, 40}, Tone::Green) && actions.onEditHud) {
+    actions.onEditHud();
+  }
+  ImGui::SetCursorScreenPos({l.x + 22, l.y + 372});
+  if (ui::GlassButton("ap_reset", "Reset appearance", {cw - 44, 36}, true)) {
+    ap = theme::Appearance{};
+    changed = true;
+  }
+
+  // ---- Colour maker -------------------------------------------------------------------------
+  Title(r, 22, 30, "Colour maker");
+  static int target = 0; // 0 accent, 1 panel
+  static const char *kTargets[] = {"Accent", "Panel"};
+  ImGui::SetCursorScreenPos({r.x + 22, r.y + 70});
+  ui::Segmented("ctarget", kTargets, 2, &target, 110);
+
+  std::uint32_t &rgb = target == 0 ? ap.accentRgb : ap.panelRgb;
+  static float h = 0.0f, sat = 0.0f, val = 0.0f;
+  static std::uint32_t lastRgb = 0xFFFFFFFFu;
+  static int lastTarget = -1;
+  if (rgb != lastRgb || target != lastTarget) { // changed elsewhere (a preset, a reset): resync
+    ImGui::ColorConvertRGBtoHSV(static_cast<float>((rgb >> 16) & 255) / 255.0f,
+                                static_cast<float>((rgb >> 8) & 255) / 255.0f,
+                                static_cast<float>(rgb & 255) / 255.0f, h, sat, val);
+    lastRgb = rgb;
+    lastTarget = target;
+  }
+  const char *sliderLabels[] = {"Hue", "Saturation", "Brightness"};
+  float *channels[] = {&h, &sat, &val};
+  bool colourEdited = false;
+  for (int i = 0; i < 3; ++i) {
+    ui::TextAt({r.x + 22, r.y + 128 + i * 62}, const_cast<ImFont *>(body), theme::colour::Text(), sliderLabels[i]);
+    ImGui::SetCursorScreenPos({r.x + 22, r.y + 148 + i * 62});
+    ImGui::PushItemWidth(cw - 44);
+    char id[8];
+    std::snprintf(id, sizeof id, "hsv%d", i);
+    if (ui::Slider(id, channels[i], 0.0f, 1.0f)) colourEdited = true;
+    ImGui::PopItemWidth();
+  }
+  if (colourEdited) {
+    float rr = 0.0f, gg = 0.0f, bb = 0.0f;
+    ImGui::ColorConvertHSVtoRGB(h, sat, val, rr, gg, bb);
+    rgb = (static_cast<std::uint32_t>(rr * 255.0f + 0.5f) << 16) |
+          (static_cast<std::uint32_t>(gg * 255.0f + 0.5f) << 8) |
+          static_cast<std::uint32_t>(bb * 255.0f + 0.5f);
+    lastRgb = rgb;
+    changed = true;
+  }
+
+  // Preview: the swatch, its hex value, and the text colour the menu will use on this panel.
+  const ImVec2 pa{r.x + 22, r.y + 340}, pb{r.x + cw - 22, r.y + 420};
+  ImDrawList *d = DL();
+  d->AddRectFilled(pa, pb, IM_COL32((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255, 255), 12);
+  d->AddRect(pa, pb, theme::colour::White(60), 12, 0, 1.0f);
+  char hex[16];
+  std::snprintf(hex, sizeof hex, "#%06X", rgb & 0xFFFFFF);
+  ui::TextAt({pa.x + 16, pa.y + 14}, theme::GetFonts().bodyBold, theme::colour::Text(), hex);
+  ui::TextAt({pa.x + 16, pa.y + 44}, const_cast<ImFont *>(body), theme::colour::Text2(),
+             "Sample text on this panel");
+
+  if (changed) {
+    theme::ApplyAppearance(); // live: the whole menu already reads the new tokens
+    static bool dummy = false;
+    (void)dummy;
+  }
+  // Save once the finger lifts, so dragging a slider does not send an event per frame.
+  static bool pendingSave = false;
+  if (changed) pendingSave = true;
+  if (pendingSave && !ImGui::IsMouseDown(0)) {
+    pendingSave = false;
+    if (actions.onSetAppearance) actions.onSetAppearance(theme::EncodeAppearance());
+  }
 }
 
 // ---- HUD-layout editor ------------------------------------------------------------------------
@@ -518,7 +597,7 @@ void RenderMenu(MenuState &s, const MenuActions &actions, ImVec2 display) {
   case MenuTab::Replay: s.tab = MenuTab::Mods; ModsTab(o, s, actions); break;
   case MenuTab::Cosmetics: StudioTab(o, s); break;
   case MenuTab::Voice: VoiceTab(o, s); break;
-  case MenuTab::Settings: SettingsTab(o, s); break;
+  case MenuTab::Settings: SettingsTab(o, s, actions); break;
   }
   if (s.toastTimer > 0.0f) {
     s.toastTimer = std::max(0.0f, s.toastTimer - ImGui::GetIO().DeltaTime);

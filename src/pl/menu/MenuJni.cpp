@@ -72,6 +72,17 @@ Java_org_chimeramc_client_preloader_PreloaderMenu_nativeInstallMenu(JNIEnv *, jc
   pl::menu::InstallMenu();
 }
 
+JNIEXPORT jboolean JNICALL
+Java_org_chimeramc_client_preloader_PreloaderMenu_nativeSetAppearance(JNIEnv *env, jclass,
+                                                                      jstring encoded) {
+  if (encoded == nullptr) return JNI_FALSE;
+  const char *chars = env->GetStringUTFChars(encoded, nullptr);
+  if (chars == nullptr) return JNI_FALSE;
+  const bool ok = pl::menu::SetAppearance(chars);
+  env->ReleaseStringUTFChars(encoded, chars);
+  return ok ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jstring JNICALL
 Java_org_chimeramc_client_preloader_PreloaderMenu_nativeMenuStatus(JNIEnv *env, jclass) {
   const pl::menu::MenuStatus s = pl::menu::GetStatus();
@@ -165,6 +176,8 @@ Java_org_chimeramc_client_preloader_PreloaderMenu_nativeDrainEvents(JNIEnv *env,
     case pl::menu::MenuEventKind::SetConfig: kind = "set_config"; break;
     case pl::menu::MenuEventKind::ToggleFavorite: kind = "toggle_favorite"; break;
     case pl::menu::MenuEventKind::Close: kind = "close"; break;
+    case pl::menu::MenuEventKind::Appearance: kind = "appearance"; break;
+    case pl::menu::MenuEventKind::EditHud: kind = "edit_hud"; break;
     }
     array.push_back({{"kind", kind}, {"key", event.stableKey}, {"value", event.value}});
   }
