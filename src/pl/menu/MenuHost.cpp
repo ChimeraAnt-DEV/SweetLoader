@@ -79,7 +79,14 @@ MenuActions BuildActions() {
   actions.onToggleFavorite = [](const std::string &key) {
     PushEvent(MenuEvent{MenuEventKind::ToggleFavorite, key, ""});
   };
-  actions.onClose = []() { PushEvent(MenuEvent{MenuEventKind::Close, "", ""}); };
+  // The close button must close the menu itself. It used to only queue a Close event, and the
+  // launcher ignored that event, so the X did nothing at all: only the back path (g_backPressed)
+  // actually cleared g_open. The event is still queued so the launcher can react (hide the
+  // compatibility menu, update the open button), but the native menu is already closed here.
+  actions.onClose = []() {
+    g_open.store(false, std::memory_order_relaxed);
+    PushEvent(MenuEvent{MenuEventKind::Close, "", ""});
+  };
   return actions;
 }
 
