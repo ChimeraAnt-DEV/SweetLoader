@@ -169,6 +169,65 @@ void ModuleSettingsPanel(ImVec2 o, ImVec2 display, MenuState &s, const MenuActio
   if (ui::PrimaryButton("done", "Done", {140, 36}, Tone::Green)) s.moduleSettingsOpen = false;
 }
 
+// ---- Last world -------------------------------------------------------------------------------
+namespace {
+
+/// Shortens {@code text} with an ellipsis so it fits {@code maxWidth} in {@code font}.
+std::string FitText(const std::string &text, ImFont *font, float maxWidth) {
+  ImFont *face = font != nullptr ? font : ImGui::GetFont();
+  if (face == nullptr) return text;
+  auto width = [&](const std::string &t) {
+    return face->CalcTextSizeA(face->FontSize, 100000.0f, 0.0f, t.c_str()).x;
+  };
+  if (width(text) <= maxWidth) return text;
+  std::string t = text;
+  while (!t.empty() && width(t + "...") > maxWidth) {
+    t.pop_back();
+    while (!t.empty() && (static_cast<unsigned char>(t.back()) & 0xC0) == 0x80) t.pop_back();
+  }
+  return t + "...";
+}
+
+/// The card in the Mods tab's right column: the world the player last had open, its picture and how
+/// long they have played. The launcher reads these from the instance's folders.
+void DrawLastWorld(ImVec2 o, const MenuState &s) {
+  const float gridRight = o.x + 250 + 2 * 214 + 12 + 22 + 6;
+  const ImVec2 a{gridRight + 14, o.y + 124};
+  const ImVec2 b{o.x + kSize.x - 18, o.y + kSize.y - 18};
+  if (b.x - a.x < 120) return; // no room on a very narrow layout
+  ui::Glass(a, b, 16, false);
+  ui::TextAt({a.x + 16, a.y + 20}, theme::GetFonts().bodyMedium, theme::colour::Text2(), "LAST WORLD");
+
+  const LastWorldCard &w = s.lastWorld;
+  if (!w.has) {
+    ui::TextAt({(a.x + b.x) * 0.5f, a.y + 92}, theme::GetFonts().body, theme::colour::Text3(),
+               "No world played yet", true);
+    return;
+  }
+  const float inner = b.x - a.x - 32;
+  const ImVec2 pa{a.x + 16, a.y + 44};
+  const ImVec2 pb{pa.x + inner, pa.y + inner * 9.0f / 16.0f};
+  if (w.texture != 0) {
+    DL()->AddImageRounded(static_cast<ImTextureID>(w.texture), pa, pb, ImVec2(0, 0), ImVec2(1, 1),
+                          IM_COL32_WHITE, 12.0f);
+  } else {
+    DL()->AddRectFilled(pa, pb, IM_COL32(255, 255, 255, 14), 12.0f);
+    ui::DrawIcon(Icon::Puzzle, {(pa.x + pb.x) * 0.5f, (pa.y + pb.y) * 0.5f}, 26,
+                 theme::colour::Text3());
+  }
+  DL()->AddRect(pa, pb, IM_COL32(255, 255, 255, 40), 12.0f, 0, 1.0f);
+  ImFont *title = theme::GetFonts().title;
+  const std::string name = FitText(w.name, title, inner);
+  ui::TextAt({a.x + 16, pb.y + 14}, title, theme::colour::Text(), name.c_str());
+  ImFont *body = theme::GetFonts().body;
+  const std::string l1 = FitText(w.line1, body, inner);
+  const std::string l2 = FitText(w.line2, body, inner);
+  ui::TextAt({a.x + 16, pb.y + 44}, body, theme::colour::Text2(), l1.c_str());
+  ui::TextAt({a.x + 16, pb.y + 66}, body, theme::colour::Text2(), l2.c_str());
+}
+
+} // namespace
+
 void ModsTab(ImVec2 o, MenuState &s, const MenuActions &actions) {
   static const char *profiles[] = {"Default", "PvP", "Survival"};
   Txt(o, 18, 86, "Profiles", false);
@@ -210,67 +269,93 @@ void ModsTab(ImVec2 o, MenuState &s, const MenuActions &actions) {
   if (ui::GlassButton("favonly", "Favs", {80, 36}, false, s.favoritesOnly)) {
     s.favoritesOnly = !s.favoritesOnly;
   }
+  At(o, kSize.x - 18 - 230 - 92 - 96, 74);
+  if (ui::GlassButton("availonly", "Ready only", {84, 36}, false, s.availableOnly)) {
+    s.availableOnly = !s.availableOnly;
+  }
 
   const std::vector<int> rows = VisibleModuleIndices(
-      s.modules, MenuFilter{std::string(s.search), s.favoritesOnly, s.group});
+      s.modules, MenuFilter{std::string(s.search), s.favoritesOnly, s.group, s.availableOnly});
+
+  DrawLastWorld(o, s); // the right-hand column: the space the grid never used
+
   if (rows.empty()) {
     const char *msg = s.modules.empty()
                           ? (s.emptyReason.empty() ? "No modules available" : s.emptyReason.c_str())
                           : "No modules match the search";
     ui::TextAt({o.x + 256 + 214 * 0.5f, o.y + 300}, theme::GetFonts().title,
                theme::colour::Text2(), msg, true);
-    return;
-  }
+  } else {
+    // A two-column card grid, the pack's card geometry (214x158, 12px gutter), inside a scrolling
+    // child. The grid used to stop at the panel's bottom edge and drop every module past the first
+    // six, so most of the catalogue could not be reached at all. The scrollbar is wide enough for a
+    // finger, and the child also scrolls with the wheel and with controller navigation.
+    const float cardW = 214, cardH = 158, gutter = 12, scrollbar = 22;
+    const ImVec2 gridPos{o.x + 250, o.y + 124};
+    const ImVec2 gridSize{2 * cardW + gutter + scrollbar + 6, kSize.y - 124 - 18};
+    ImGui::SetCursorScreenPos(gridPos);
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, scrollbar);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, IM_COL32(255, 255, 255, 10));
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, theme::colour::Blue());
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, theme::colour::BlueLight());
+    ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, theme::colour::BlueLight());
+    ImGui::BeginChild("##modgrid", gridSize, false, ImGuiWindowFlags_NoBackground);
+    const float scrollY = ImGui::GetScrollY();
+    const float clipTop = gridPos.y, clipBottom = gridPos.y + gridSize.y;
+    for (std::size_t n = 0; n < rows.size(); ++n) {
+      const int col = static_cast<int>(n) % 2;
+      const int line = static_cast<int>(n) / 2;
+      const ImVec2 a{gridPos.x + col * (cardW + gutter), gridPos.y + line * (cardH + gutter) - scrollY};
+      const ImVec2 b{a.x + cardW, a.y + cardH};
+      if (b.y < clipTop - 4 || a.y > clipBottom + 4) continue; // off screen: no work, no widgets
+      MenuModuleRow &m = s.modules[static_cast<std::size_t>(rows[n])];
+      const bool unavailable = !m.unavailableReason.empty();
 
-  // A two-column card grid, the pack's card geometry (214x158, 12px gutter).
-  const float cardW = 214, cardH = 158, gutter = 12;
-  const float originX = o.x + 256, originY = o.y + 130;
-  for (std::size_t n = 0; n < rows.size(); ++n) {
-    const int col = static_cast<int>(n) % 2;
-    const int line = static_cast<int>(n) / 2;
-    const ImVec2 a{originX + col * (cardW + gutter), originY + line * (cardH + gutter)};
-    const ImVec2 b{a.x + cardW, a.y + cardH};
-    // Scissor so a long catalogue scrolls by clipping at the panel edge rather than overflowing.
-    if (a.y > o.y + kSize.y - 20) break;
-    MenuModuleRow &m = s.modules[static_cast<std::size_t>(rows[n])];
-    const bool unavailable = !m.unavailableReason.empty();
+      ui::Glass(a, b, 16, true);
+      const ImVec2 ic{(a.x + b.x) * 0.5f, a.y + 42};
+      DL()->AddRectFilled({ic.x - 26, ic.y - 26}, {ic.x + 26, ic.y + 26}, IM_COL32(74, 120, 255, 46),
+                          14);
+      DL()->AddRect({ic.x - 26, ic.y - 26}, {ic.x + 26, ic.y + 26}, IM_COL32(74, 120, 255, 140), 14);
+      ui::DrawIcon(Icon::Puzzle, ic, 26, IM_COL32(140, 175, 255, 255));
 
-    ui::Glass(a, b, 16, true);
-    const ImVec2 ic{(a.x + b.x) * 0.5f, a.y + 42};
-    DL()->AddRectFilled({ic.x - 26, ic.y - 26}, {ic.x + 26, ic.y + 26}, IM_COL32(74, 120, 255, 46),
-                        14);
-    DL()->AddRect({ic.x - 26, ic.y - 26}, {ic.x + 26, ic.y + 26}, IM_COL32(74, 120, 255, 140), 14);
-    ui::DrawIcon(Icon::Puzzle, ic, 26, IM_COL32(140, 175, 255, 255));
+      ui::TextAt({ic.x, a.y + 88}, theme::GetFonts().title, theme::colour::Text(), m.name.c_str(), true);
+      if (unavailable) {
+        ui::TextAt({ic.x, a.y + 106}, theme::GetFonts().body, theme::colour::Orange(), "Unavailable",
+                   true);
+      }
 
-    ui::TextAt({ic.x, a.y + 88}, theme::GetFonts().title, theme::colour::Text(), m.name.c_str(), true);
-    if (unavailable) {
-      ui::TextAt({ic.x, a.y + 106}, theme::GetFonts().body, theme::colour::Orange(), "Unavailable",
-                 true);
+      char openId[64], favId[64], toggleId[64];
+      std::snprintf(openId, sizeof openId, "open_%d", rows[n]);
+      std::snprintf(favId, sizeof favId, "fav_%d", rows[n]);
+      std::snprintf(toggleId, sizeof toggleId, "mod_on_%d", rows[n]);
+
+      static const Icon slidersIcon = Icon::Sliders;
+      ImGui::SetCursorScreenPos({a.x + 14, a.y + 110});
+      if (ui::GlassButton(openId, "OPTIONS", {cardW - 28 - 52, 32}, false, false, &slidersIcon)) {
+        s.settingsModule = rows[n];
+        s.moduleSettingsOpen = true;
+      }
+      ImGui::SetCursorScreenPos({b.x - 14 - 40, a.y + 115});
+      bool enabled = m.enabled;
+      if (ui::Toggle(toggleId, &enabled) && !unavailable) {
+        m.enabled = enabled;
+        if (actions.onToggleModule) actions.onToggleModule(m.stableKey, enabled);
+      }
+      static const Icon starIcon = Icon::Star;
+      ImGui::SetCursorScreenPos({b.x - 30, a.y + 6});
+      if (ui::GlassButton(favId, nullptr, {24, 24}, false, m.favorite, &starIcon)) {
+        if (actions.onToggleFavorite) actions.onToggleFavorite(m.stableKey);
+      }
+      if (unavailable) DL()->AddRectFilled(a, b, IM_COL32(4, 9, 28, 90), 16);
     }
-
-    char openId[64], favId[64], toggleId[64];
-    std::snprintf(openId, sizeof openId, "open_%d", rows[n]);
-    std::snprintf(favId, sizeof favId, "fav_%d", rows[n]);
-    std::snprintf(toggleId, sizeof toggleId, "mod_on_%d", rows[n]);
-
-    static const Icon slidersIcon = Icon::Sliders;
-    ImGui::SetCursorScreenPos({a.x + 14, a.y + 110});
-    if (ui::GlassButton(openId, "OPTIONS", {cardW - 28 - 52, 32}, false, false, &slidersIcon)) {
-      s.settingsModule = rows[n];
-      s.moduleSettingsOpen = true;
-    }
-    ImGui::SetCursorScreenPos({b.x - 14 - 40, a.y + 115});
-    bool enabled = m.enabled;
-    if (ui::Toggle(toggleId, &enabled) && !unavailable) {
-      m.enabled = enabled;
-      if (actions.onToggleModule) actions.onToggleModule(m.stableKey, enabled);
-    }
-    static const Icon starIcon = Icon::Star;
-    ImGui::SetCursorScreenPos({b.x - 30, a.y + 6});
-    if (ui::GlassButton(favId, nullptr, {24, 24}, false, m.favorite, &starIcon)) {
-      if (actions.onToggleFavorite) actions.onToggleFavorite(m.stableKey);
-    }
-    if (unavailable) DL()->AddRectFilled(a, b, IM_COL32(4, 9, 28, 90), 16);
+    // Tell ImGui how tall the content is, so the scroll range covers every row.
+    const int lineCount = (static_cast<int>(rows.size()) + 1) / 2;
+    ImGui::SetCursorScreenPos({gridPos.x, gridPos.y + lineCount * (cardH + gutter) - scrollY});
+    ImGui::Dummy(ImVec2(1, 1));
+    ImGui::EndChild();
+    ImGui::PopStyleColor(4);
+    ImGui::PopStyleVar(2);
   }
 
   if (s.moduleSettingsOpen) ModuleSettingsPanel(o, ImVec2(kSize), s, actions);

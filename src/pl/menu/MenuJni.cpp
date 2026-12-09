@@ -72,6 +72,37 @@ Java_org_chimeramc_client_preloader_PreloaderMenu_nativeInstallMenu(JNIEnv *, jc
   pl::menu::InstallMenu();
 }
 
+namespace {
+std::string JavaString(JNIEnv *env, jstring value) {
+  if (value == nullptr) return {};
+  const char *chars = env->GetStringUTFChars(value, nullptr);
+  if (chars == nullptr) return {};
+  std::string out(chars);
+  env->ReleaseStringUTFChars(value, chars);
+  return out;
+}
+} // namespace
+
+JNIEXPORT jboolean JNICALL
+Java_org_chimeramc_client_preloader_PreloaderMenu_nativeSetLastWorld(
+    JNIEnv *env, jclass, jboolean present, jstring name, jstring line1, jstring line2, jint width,
+    jint height, jbyteArray rgba) {
+  std::vector<unsigned char> pixels;
+  if (rgba != nullptr) {
+    const jint length = env->GetArrayLength(rgba);
+    // The size is checked by SetLastWorld against width x height; this only bounds the copy so a
+    // bad length cannot make a huge allocation.
+    if (length > 0 && length <= 512 * 512 * 4) {
+      pixels.resize(static_cast<std::size_t>(length));
+      env->GetByteArrayRegion(rgba, 0, length, reinterpret_cast<jbyte *>(pixels.data()));
+    }
+  }
+  const bool ok = pl::menu::SetLastWorld(present == JNI_TRUE, JavaString(env, name),
+                                         JavaString(env, line1), JavaString(env, line2),
+                                         static_cast<int>(width), static_cast<int>(height), pixels);
+  return ok ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jboolean JNICALL
 Java_org_chimeramc_client_preloader_PreloaderMenu_nativeSetAppearance(JNIEnv *env, jclass,
                                                                       jstring encoded) {

@@ -29,8 +29,20 @@ namespace pl::menu {
 enum class MenuTab { Mods, Replay, Cosmetics, Voice, Settings };
 
 /** The menu's whole mutable state. One instance lives on the render thread. */
+/** The "last world" card on the Mods tab. The launcher supplies the text and the picture. */
+struct LastWorldCard {
+  bool has = false;
+  std::string name;
+  std::string line1;        ///< e.g. "Last played 2 days ago"
+  std::string line2;        ///< e.g. "12h 30m in this instance"
+  unsigned int texture = 0; ///< A GL texture, 0 when the world has no picture.
+};
+
 struct MenuState {
   bool open = false;
+  /** Hide modules that cannot run on this build. On by default: a screen of greyed-out cards is noise. */
+  bool availableOnly = true;
+  LastWorldCard lastWorld;
   MenuTab tab = MenuTab::Mods;
   int profile = 0;
   int category = 0;

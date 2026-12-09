@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+#include <GLES3/gl3.h>
+
 #include "imgui.h"
 #include "imgui_impl_opengl3.h"
 
@@ -32,6 +34,23 @@ std::mutex g_mutex;
 std::vector<MenuModuleRow> g_catalogue;
 std::string g_emptyReason;
 std::vector<TouchInput> g_pendingTouches;
+
+/// The "last world" card, as the launcher sent it. Guarded by g_mutex. The texture is built on the
+/// render thread, so this holds the pixels until the next frame.
+struct PendingWorld {
+  bool present = false;
+  std::string name;
+  std::string line1;
+  std::string line2;
+  int width = 0;
+  int height = 0;
+  std::vector<unsigned char> rgba;
+  std::uint64_t generation = 0;
+};
+PendingWorld g_pendingWorld;
+std::uint64_t g_uploadedWorldGeneration = 0;
+GLuint g_worldTexture = 0;
+constexpr int kMaxWorldImage = 512;
 struct PadButton {
   int button;
   bool down;
@@ -163,6 +182,49 @@ ImGuiKey PadKey(int button) {
 }
 
 /// Feeds the queued controller state into ImGui's navigation. Called on the render thread.
+/// Applies a new "last world" card, building its texture. Render thread, GL context current.
+///
+/// The engine owns the GL state, so what is touched here is read first and put back: the active
+/// texture unit, the 2D binding and the unpack alignment.
+void SyncLastWorld(MenuState &state) {
+  PendingWorld world;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (g_pendingWorld.generation == g_uploadedWorldGeneration) return;
+    world = g_pendingWorld;
+    g_uploadedWorldGeneration = g_pendingWorld.generation;
+  }
+  if (g_worldTexture != 0) {
+    glDeleteTextures(1, &g_worldTexture);
+    g_worldTexture = 0;
+  }
+  state.lastWorld = LastWorldCard{};
+  state.lastWorld.has = world.present;
+  state.lastWorld.name = world.name;
+  state.lastWorld.line1 = world.line1;
+  state.lastWorld.line2 = world.line2;
+  if (world.present && world.width > 0 && world.height > 0 && !world.rgba.empty()) {
+    GLint previousActive = 0, previousTexture = 0, previousAlignment = 4;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActive);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &previousAlignment);
+    glGenTextures(1, &g_worldTexture);
+    glBindTexture(GL_TEXTURE_2D, g_worldTexture);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, world.width, world.height, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                 world.rgba.data());
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture));
+    glPixelStorei(GL_UNPACK_ALIGNMENT, previousAlignment);
+    glActiveTexture(static_cast<GLenum>(previousActive));
+    state.lastWorld.texture = g_worldTexture;
+  }
+}
+
 void ApplyPad() {
   ImGuiIO &io = ImGui::GetIO();
   std::vector<PadButton> buttons;
@@ -225,6 +287,32 @@ bool IsMenuLive() { return g_live.load(std::memory_order_relaxed); }
 bool IsMenuWanted() { return g_wanted.load(std::memory_order_relaxed); }
 
 bool SetAppearance(const std::string &encoded) { return theme::DecodeAppearance(encoded); }
+
+bool SetLastWorld(bool present, const std::string &name, const std::string &line1,
+                  const std::string &line2, int width, int height,
+                  const std::vector<unsigned char> &rgba) {
+  PendingWorld next;
+  next.present = present;
+  next.name = name;
+  next.line1 = line1;
+  next.line2 = line2;
+  bool pictureOk = true;
+  if (!rgba.empty()) {
+    const bool sizeOk = width > 0 && height > 0 && width <= kMaxWorldImage && height <= kMaxWorldImage &&
+                        rgba.size() == static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u;
+    if (sizeOk) {
+      next.width = width;
+      next.height = height;
+      next.rgba = rgba;
+    } else {
+      pictureOk = false; // the text is still shown, without a picture
+    }
+  }
+  std::lock_guard<std::mutex> lock(g_mutex);
+  next.generation = g_pendingWorld.generation + 1;
+  g_pendingWorld = std::move(next);
+  return pictureOk;
+}
 
 MenuStatus GetStatus() {
   MenuStatus status;
@@ -349,6 +437,7 @@ void Frame(float viewportWidth, float viewportHeight) {
     return;
   }
 
+  SyncLastWorld(g_state);
   ApplyInput(viewportWidth, viewportHeight);
   ApplyPad();
 

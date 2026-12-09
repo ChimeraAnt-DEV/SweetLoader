@@ -70,6 +70,21 @@ bool IsMenuLive();
  */
 bool SetAppearance(const std::string &encoded);
 
+/**
+ * @brief Sets the "last world" card on the Mods tab.
+ *
+ * <p>Any thread. The text is shown as given. {@code rgba} is the picture, {@code width} x
+ * {@code height} 8-bit RGBA, and may be empty for a world with no picture. The texture is created
+ * on the render thread, where the GL context is current, the next time the menu draws.
+ *
+ * @param present false clears the card (no world played yet).
+ * @return false when the picture's size is out of range or does not match its pixel count; the text
+ *     is still applied.
+ */
+bool SetLastWorld(bool present, const std::string &name, const std::string &line1,
+                  const std::string &line2, int width, int height,
+                  const std::vector<unsigned char> &rgba);
+
 /** @brief True once the launcher has asked for the menu ({@link InstallMenu} was called). */
 bool IsMenuWanted();
 

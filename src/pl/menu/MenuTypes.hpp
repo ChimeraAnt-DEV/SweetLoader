@@ -52,6 +52,8 @@ struct MenuFilter {
   bool favoritesOnly = false;
   /** Empty means "All"; otherwise a module matches only when its groupName equals this. */
   std::string group;
+  /** When set, a module that cannot run on this build is hidden instead of shown greyed out. */
+  bool availableOnly = false;
 };
 
 /**
