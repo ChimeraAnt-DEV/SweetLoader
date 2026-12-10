@@ -231,12 +231,30 @@ std::uintptr_t ResolveImageLoader() {
   if (g_imageLoaderResolved.load(std::memory_order_relaxed)) {
     return g_imageLoader.load(std::memory_order_relaxed);
   }
+  // The rules shipped before 1.26.70 carry no imageLoaderSig. The prologue below was read from
+  // the real arm64 loadImageFromMemory in 1.26.66.1 and 1.26.70.3, where it matches exactly one
+  // site (the same sret/x8 ABI documented in mce_image_hook.cpp). Keeping it here means a build
+  // without a signed rule entry still gets the native cape path instead of silently falling back
+  // to the old pack route.
+  static constexpr char kFallbackImageLoaderSig[] =
+      "FF 83 04 D1 FD 7B 0C A9 FC 6F 0D A9 FA 67 0E A9 F8 5F 0F A9 F6 57 10 A9 "
+      "F4 4F 11 A9 FD 03 03 91 5A D0 3B D5 F3 03 08 AA F4 03 00 AA 48 17 40 F9 "
+      "E0 43 01 91 F6 03 04 2A F7 03 03 AA F8 03 02 AA F5 03 01 2A";
   auto signatures = LoadConfiguredGameHookSignatures();
-  if (!signatures || signatures->imageLoaderSig.empty()) return 0;
-  std::vector<std::string> patterns{signatures->imageLoaderSig};
+  std::vector<std::string> patterns;
+  if (signatures && !signatures->imageLoaderSig.empty()) {
+    patterns.push_back(signatures->imageLoaderSig);
+  }
+  patterns.emplace_back(kFallbackImageLoaderSig);
   auto results = pl::memory::resolveSignatures(patterns, kGameModule);
-  auto it = results.find(signatures->imageLoaderSig);
-  std::uintptr_t address = it == results.end() ? 0 : it->second;
+  std::uintptr_t address = 0;
+  for (const std::string &pattern : patterns) {
+    auto it = results.find(pattern);
+    if (it != results.end() && it->second != 0) {
+      address = it->second;
+      break;
+    }
+  }
   g_imageLoader.store(address, std::memory_order_relaxed);
   g_imageLoaderResolved.store(true, std::memory_order_release);
   if (address) {
