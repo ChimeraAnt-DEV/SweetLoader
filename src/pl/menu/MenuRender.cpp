@@ -210,8 +210,12 @@ void RiskWarningModal(ImVec2 o, ImVec2 display, MenuState &s, const MenuActions 
 
 void ModuleSettingsPanel(ImVec2 o, ImVec2 display, MenuState &s, const MenuActions &actions) {
   DL()->AddRectFilled({0, 0}, display, IM_COL32(3, 7, 20, 150));
-  const ImVec2 a{o.x + (kSize.x - 520) * 0.5f, o.y - 20};
-  const ImVec2 b{a.x + 520, a.y + 620};
+  const float panelH = std::min(540.0f, kSize.y - 40.0f);
+  const ImVec2 a{o.x + (kSize.x - 520) * 0.5f, o.y + 20};
+  const ImVec2 b{a.x + 520, a.y + panelH};
+  // Opaque backing: the module cards behind the panel used to read straight through it, so their
+  // titles and switches sat on top of the options.
+  DL()->AddRectFilled(a, b, IM_COL32(9, 14, 34, 238), 20);
   ui::Glass(a, b, 20, true, IM_COL32(120, 150, 255, 18));
   auto at = [&](float x, float y) { ImGui::SetCursorScreenPos({a.x + x, a.y + y}); };
 
@@ -317,9 +321,9 @@ void ModuleSettingsPanel(ImVec2 o, ImVec2 display, MenuState &s, const MenuActio
   // There is no default plumbed across the bridge (the row carries the current value only), so a
   // "Reset defaults" button could only write each key back with the value it already had. The
   // defaults live in the launcher, so the panel says that instead of offering a dead control.
-  ui::TextAt({a.x + 24, a.y + 620 - 54 + 13}, theme::GetFonts().body, theme::colour::Text3(),
+  ui::TextAt({a.x + 24, b.y - 54 + 13}, theme::GetFonts().body, theme::colour::Text3(),
              "Defaults live in the launcher");
-  at(520 - 164, 620 - 54);
+  at(520 - 164, panelH - 54);
   if (ui::PrimaryButton("done", "Done", {140, 36}, Tone::Green)) s.moduleSettingsOpen = false;
 }
 
@@ -382,7 +386,7 @@ void DrawLastWorld(ImVec2 o, const MenuState &s) {
 
 } // namespace
 
-void ModsTab(ImVec2 o, MenuState &s, const MenuActions &actions) {
+void ModsTab(ImVec2 o, ImVec2 display, MenuState &s, const MenuActions &actions) {
   // The profiles are this instance's saved module sets, sent by the launcher. They used to be a
   // hardcoded list of three names that changed nothing, so every instance looked like it was on the
   // same profile no matter what was selected.
@@ -403,11 +407,13 @@ void ModsTab(ImVec2 o, MenuState &s, const MenuActions &actions) {
                name.c_str());
     if (active) ui::DrawIcon(Icon::Check, {a.x + 180, a.y + 18}, 13, theme::colour::Green());
   }
-  if (shownProfiles == 0) {
-    ui::TextAt({o.x + 18, o.y + 112}, theme::GetFonts().body, theme::colour::Text3(),
+  const bool noProfiles = shownProfiles == 0;
+  if (noProfiles) {
+    ui::TextAt({o.x + 18, o.y + 110}, theme::GetFonts().body, theme::colour::Text3(),
                "No profiles yet");
   }
-  At(o, 18, 104 + shownProfiles * 42 + 6);
+  // The empty-state line and the save button used to be drawn on the same row.
+  At(o, 18, noProfiles ? 126 : 104 + shownProfiles * 42 + 6);
   if (ui::GlassButton("prof_save", "Save current", {200, 32}, false, false)) {
     if (actions.onSaveProfile) actions.onSaveProfile();
   }
@@ -533,7 +539,17 @@ void ModsTab(ImVec2 o, MenuState &s, const MenuActions &actions) {
     ImGui::PopStyleVar(2);
   }
 
-  if (s.moduleSettingsOpen) ModuleSettingsPanel(o, ImVec2(kSize), s, actions);
+  if (s.moduleSettingsOpen) {
+    // An overlay needs its own window. A child's draw list is rendered after its parent's, so the
+    // options panel drawn into the menu's own list was painted *under* the module grid and the
+    // cards read straight through it. As a window it also swallows the taps meant for the grid.
+    ImGui::SetCursorScreenPos({0, 0});
+    ImGui::BeginChild("##modoptions", display, false,
+                      ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar |
+                          ImGuiWindowFlags_NoScrollWithMouse);
+    ModuleSettingsPanel(o, display, s, actions);
+    ImGui::EndChild();
+  }
 }
 
 // ---- Replay -----------------------------------------------------------------------------------
@@ -964,8 +980,8 @@ void RenderMenu(MenuState &s, const MenuActions &actions, ImVec2 display) {
   }
   Header(o, s, actions);
   switch (s.tab) {
-  case MenuTab::Mods: ModsTab(o, s, actions); break;
-  case MenuTab::Replay: s.tab = MenuTab::Mods; ModsTab(o, s, actions); break;
+  case MenuTab::Mods: ModsTab(o, display, s, actions); break;
+  case MenuTab::Replay: s.tab = MenuTab::Mods; ModsTab(o, display, s, actions); break;
   case MenuTab::Cosmetics: StudioTab(o, s, actions); break;
   case MenuTab::Voice: VoiceTab(o, s); break;
   case MenuTab::Controller: ControllerTab(o, s, actions); break;
@@ -989,7 +1005,15 @@ void RenderMenu(MenuState &s, const MenuActions &actions, ImVec2 display) {
     ui::TextAt({x + w * 0.5f, y + 20}, theme::GetFonts().bodyBold,
                IM_COL32(255, 255, 255, alpha), msg, true);
   }
-  RiskWarningModal(o, display, s, actions);
+  if (s.riskWarningOpen) {
+    // Same reason as the options panel: the modal must not be painted under the grid.
+    ImGui::SetCursorScreenPos({0, 0});
+    ImGui::BeginChild("##modrisk", display, false,
+                      ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar |
+                          ImGuiWindowFlags_NoScrollWithMouse);
+    RiskWarningModal(o, display, s, actions);
+    ImGui::EndChild();
+  }
   ImGui::End();
   ImGui::PopStyleVar();
 }

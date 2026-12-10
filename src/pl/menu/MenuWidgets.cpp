@@ -87,9 +87,20 @@ void Glass(ImVec2 a, ImVec2 b, float r, bool shadow, ImU32 tint) {
   }
   d->AddRectFilled(a, b, (panel & 0x00FFFFFFu) | (static_cast<ImU32>(baseAlpha) << IM_COL32_A_SHIFT), r);
   d->AddRectFilled(a, b, tint, r); // tint
-  d->AddRectFilled(a, ImVec2(b.x, a.y + (b.y - a.y) * 0.42f),
-                   IM_COL32(255, 255, 255, ap.glassOn ? 32 : 14), r,
-                   ImDrawFlags_RoundCornersTop); // sheen
+  // The sheen fades out instead of ending on a hard edge. A flat rect over the top 42% read as a
+  // band drawn across the panel, which is what "there is a stripe over the menu" was.
+  const int sheenAlpha = ap.glassOn ? 32 : 14;
+  const ImU32 sheenTop = IM_COL32(255, 255, 255, sheenAlpha);
+  const ImU32 sheenFade = IM_COL32(255, 255, 255, 0);
+  const float sheenBottom = a.y + (b.y - a.y) * 0.42f;
+  const float head = std::min(r, sheenBottom - a.y);
+  if (head > 0.0f) {
+    d->AddRectFilled(a, ImVec2(b.x, a.y + head), sheenTop, r, ImDrawFlags_RoundCornersTop);
+  }
+  if (sheenBottom > a.y + head) {
+    d->AddRectFilledMultiColor(ImVec2(a.x, a.y + head), ImVec2(b.x, sheenBottom), sheenTop,
+                               sheenTop, sheenFade, sheenFade);
+  }
   d->AddRect(a, b, IM_COL32(255, 255, 255, ap.glassOn ? 76 : 40), r, 0, 1.0f); // hairline border
   d->AddLine(ImVec2(a.x + r, a.y + 0.5f), ImVec2(b.x - r, a.y + 0.5f),
              IM_COL32(255, 255, 255, ap.glassOn ? 110 : 70)); // top light
@@ -157,9 +168,11 @@ void DrawIcon(Icon ic, ImVec2 c, float s, ImU32 col, float t) {
     for (int i = -1; i <= 1; ++i) d->AddCircleFilled({c.x + i * h * 0.5f, c.y}, h * 0.12f, col);
     break;
   case Icon::Puzzle:
+    // The knobs sit on the body's edges. Centred above it, the top one read as a padlock shackle,
+    // so every module card looked locked.
     d->AddRect({c.x - h * 0.6f, c.y - h * 0.35f}, {c.x + h * 0.6f, c.y + h * 0.7f}, col, 3.0f, 0, t);
-    d->AddCircle({c.x, c.y - h * 0.5f}, h * 0.26f, col, 0, t);
-    d->AddCircle({c.x + h * 0.62f, c.y + h * 0.15f}, h * 0.24f, col, 0, t);
+    d->AddCircle({c.x, c.y - h * 0.35f}, h * 0.26f, col, 0, t);
+    d->AddCircle({c.x + h * 0.6f, c.y + h * 0.15f}, h * 0.24f, col, 0, t);
     break;
   case Icon::Replay:
     d->PathArcTo(c, h * 0.65f, 0.7f, 5.5f);

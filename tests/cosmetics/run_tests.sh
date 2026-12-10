@@ -210,6 +210,9 @@ echo "== MenuLayoutTest =="
 if [[ -n "${MENU_LAYOUT_DUMP:-}" ]]; then
   "$work/MenuLayoutTest" --dump "$MENU_LAYOUT_DUMP"
 fi
+if [[ -n "${MENU_SETTINGS_DUMP:-}" ]]; then
+  "$work/MenuLayoutTest" --dump-settings "$MENU_SETTINGS_DUMP"
+fi
 
 # The `.universe` Rust-loader bridge: it resolves the loader's C ABI with RTLD_NOLOAD and must
 # report "unavailable" (and refuse every call) when the cdylib is not loaded, which is the host's

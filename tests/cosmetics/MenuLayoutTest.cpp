@@ -162,15 +162,19 @@ struct Bitmap {
   }
 };
 
-/// Fills one ImGui triangle, with the font atlas sampled at each pixel centre.
+/// Fills one ImGui triangle, with the font atlas sampled at each pixel centre. Pixels outside
+/// {@code clip} are dropped: ImGui clips per command, so a dump that ignored it showed cards a
+/// device never draws.
 void Triangle(Bitmap &bmp, const ImDrawVert &v0, const ImDrawVert &v1, const ImDrawVert &v2,
-              const unsigned char *pixels, int texW, int texH) {
+              const unsigned char *pixels, int texW, int texH, const ImVec4 &clip) {
   const float minX = std::min({v0.pos.x, v1.pos.x, v2.pos.x});
   const float maxX = std::max({v0.pos.x, v1.pos.x, v2.pos.x});
   const float minY = std::min({v0.pos.y, v1.pos.y, v2.pos.y});
   const float maxY = std::max({v0.pos.y, v1.pos.y, v2.pos.y});
-  const int x0 = std::max(0, static_cast<int>(minX)), x1 = std::min(bmp.w - 1, static_cast<int>(maxX) + 1);
-  const int y0 = std::max(0, static_cast<int>(minY)), y1 = std::min(bmp.h - 1, static_cast<int>(maxY) + 1);
+  const int x0 = std::max({0, static_cast<int>(minX), static_cast<int>(clip.x)});
+  const int x1 = std::min({bmp.w - 1, static_cast<int>(maxX) + 1, static_cast<int>(clip.z)});
+  const int y0 = std::max({0, static_cast<int>(minY), static_cast<int>(clip.y)});
+  const int y1 = std::min({bmp.h - 1, static_cast<int>(maxY) + 1, static_cast<int>(clip.w)});
   const float area = (v1.pos.x - v0.pos.x) * (v2.pos.y - v0.pos.y) -
                      (v2.pos.x - v0.pos.x) * (v1.pos.y - v0.pos.y);
   if (std::fabs(area) < 1e-6f) return;
@@ -215,7 +219,7 @@ bool Dump(const char *path) {
       for (unsigned int i = 0; i + 2 < count; i += 3) {
         const ImDrawIdx *idx = list->IdxBuffer.Data + cmd.IdxOffset + i;
         Triangle(bmp, list->VtxBuffer[idx[0]], list->VtxBuffer[idx[1]], list->VtxBuffer[idx[2]],
-                 pixels, texW, texH);
+                 pixels, texW, texH, cmd.ClipRect);
       }
     }
   }
@@ -341,10 +345,10 @@ int main(int argc, char **argv) {
     const float oy = kPanelY + 124 + 110 + 16;
     Tap(f.state, f.actions, ox, oy);
     expect(f.state.moduleSettingsOpen, "the OPTIONS button opens the settings panel");
-    // The panel is 520 wide, centred: a = (kPanelX+260, kPanelY-20). Its option list starts at
+    // The panel is 520 wide, centred: a = (kPanelX+260, kPanelY+20). Its option list starts at
     // a.y + 122, the child is inset by 8, and the slider row is 20 below the label.
     const float sliderX = kPanelX + 260 + 28;
-    const float sliderY = kPanelY - 20 + 122 + 8 + 20;
+    const float sliderY = kPanelY + 20 + 122 + 8 + 20;
     MoveTo(sliderX + 448 * 0.25f, sliderY + 11);
     Frame(f.state, f.actions);
     Down();
@@ -357,6 +361,46 @@ int main(int argc, char **argv) {
     Frame(f.state, f.actions);
     const float near = f.state.modules[0].configs[0].floatValue;
     expect(near > 0.85f && near <= 1.0f, "dragging right raises the value and stops at the maximum");
+  }
+
+  // --- the options panel is a card inside the menu, and dims the whole screen --
+  {
+    Fixture f;
+    f.state.modules = {SliderModule()};
+    f.state.settingsModule = 0;
+    f.state.moduleSettingsOpen = true;
+    Frame(f.state, f.actions);
+    // The scrim is a full-display quad; the panel and everything in it must stay inside the menu
+    // panel. The panel used to be 620 tall from o.y-20, so it covered the tab bar and hung out of
+    // the panel's bottom edge, and its scrim was drawn to kSize from the screen origin, which
+    // dimmed a rectangle in the top-left corner instead of the display.
+    const ImU32 scrim = IM_COL32(3, 7, 20, 150);
+    const ImU32 shadow = IM_COL32(0, 0, 8, 16); // the panel glow, which is meant to spill
+    bool scrimReachesCorner = false;
+    float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f;
+    ImDrawData *data = ImGui::GetDrawData();
+    for (int n = 0; n < data->CmdListsCount; ++n) {
+      const ImDrawList *list = data->CmdLists[n];
+      for (int i = 0; i < list->VtxBuffer.Size; ++i) {
+        const ImDrawVert &v = list->VtxBuffer[i];
+        if (v.col == scrim) {
+          if (v.pos.x >= kW - 1.0f && v.pos.y >= kH - 1.0f) scrimReachesCorner = true;
+          continue;
+        }
+        // The glow's anti-aliased fringe is alpha 0: geometry, but nothing you can see.
+        if (v.col == shadow || (v.col & IM_COL32_A_MASK) == 0u) continue;
+        minX = std::min(minX, v.pos.x);
+        maxX = std::max(maxX, v.pos.x);
+        minY = std::min(minY, v.pos.y);
+        maxY = std::max(maxY, v.pos.y);
+      }
+    }
+    expect(scrimReachesCorner, "the options scrim dims the whole display");
+    // 4px of slack: ImGui rounds child edges and its scrollbars to whole pixels.
+    expect(minX >= kPanelX - 4.0f && maxX <= kPanelX + 1040.0f + 4.0f,
+           "nothing in the options panel draws past the menu's left or right edge");
+    expect(minY >= kPanelY - 4.0f && maxY <= kPanelY + 580.0f + 4.0f,
+           "nothing in the options panel draws above or below the menu panel");
   }
 
   // --- a toggle survives the catalogue the launcher re-sends --------------
@@ -389,6 +433,28 @@ int main(int argc, char **argv) {
            "a slider being dragged is not reset by the incoming catalogue");
   }
 
+  if (argc >= 3 && std::strcmp(argv[1], "--probe") == 0) {
+    Fixture f;
+    for (int i = 0; i < 3; ++i) Frame(f.state, f.actions);
+    for (ImGuiWindow *w : GImGui->Windows) {
+      std::fprintf(stderr, "win '%s' pos(%.1f,%.1f) size(%.1f,%.1f) clip(%.1f,%.1f)-(%.1f,%.1f) scrollMax=%.1f\n",
+                   w->Name, w->Pos.x, w->Pos.y, w->Size.x, w->Size.y,
+                   w->ClipRect.Min.x, w->ClipRect.Min.y, w->ClipRect.Max.x, w->ClipRect.Max.y,
+                   w->ScrollMax.y);
+    }
+  }
+  if (argc >= 3 && std::strcmp(argv[1], "--dump-settings") == 0) {
+    Fixture f;
+    f.state.modules = {SliderModule(), Module("cps", "CPS Counter", true)};
+    f.state.settingsModule = 0;
+    f.state.moduleSettingsOpen = true;
+    for (int i = 0; i < 3; ++i) Frame(f.state, f.actions);
+    if (!Dump(argv[2])) {
+      std::fprintf(stderr, "FAIL: could not write %s\n", argv[2]);
+      return 1;
+    }
+    std::printf("wrote %s\n", argv[2]);
+  }
   if (argc >= 3 && std::strcmp(argv[1], "--dump") == 0) {
     Fixture f;
     for (int i = 0; i < 3; ++i) Frame(f.state, f.actions);
