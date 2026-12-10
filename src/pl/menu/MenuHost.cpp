@@ -91,6 +91,9 @@ MenuActions BuildActions() {
   actions.onToggleModule = [](const std::string &key, bool enabled) {
     PushEvent(MenuEvent{MenuEventKind::ToggleModule, key, enabled ? "true" : "false"});
   };
+  actions.onAcceptRisk = [](const std::string &key) {
+    PushEvent(MenuEvent{MenuEventKind::AcceptRisk, key, "true"});
+  };
   actions.onSetConfig = [](const std::string &key, const std::string &configKey,
                            const std::string &value) {
     PushEvent(MenuEvent{MenuEventKind::SetConfig, key, configKey + "=" + value});

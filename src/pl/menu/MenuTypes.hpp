@@ -43,6 +43,15 @@ struct MenuModuleRow {
   bool hasConfig = false;
   /** Non-empty when the module cannot run in this build; the row is badged and its toggle refused. */
   std::string unavailableReason;
+  /**
+   * Non-empty when enabling the module needs a one-time "use at your own risk" confirmation.
+   *
+   * <p>Server-decided modules are not unavailable: they can be enabled, but the outcome is the
+   * server's call (or automating it may break server rules). The menu must ask once instead of
+   * silently refusing the toggle.
+   */
+  std::string riskWarning;
+  bool riskAccepted = false;
   std::vector<MenuConfigRow> configs;
 };
 

@@ -81,6 +81,56 @@ void Header(ImVec2 o, MenuState &s, const MenuActions &actions) {
 }
 
 // ---- Mods -------------------------------------------------------------------------------------
+/**
+ * Applies a module toggle, asking for the one-time server-risk confirmation first when needed.
+ *
+ * <p>A server-decided module is not unavailable: it may run, but the server arbitrates the outcome
+ * and automating it can break server rules. Refusing the toggle hid the module; this shows the
+ * warning once and lets the player choose.
+ */
+void ApplyModuleToggle(MenuState &s, MenuModuleRow &m, bool enabled,
+                       const MenuActions &actions) {
+  if (enabled && !m.riskWarning.empty() && !m.riskAccepted) {
+    s.riskWarningOpen = true;
+    s.riskWarningModule = m.stableKey;
+    s.riskWarningText = m.riskWarning;
+    return;
+  }
+  m.enabled = enabled;
+  if (actions.onToggleModule) actions.onToggleModule(m.stableKey, enabled);
+}
+
+void RiskWarningModal(ImVec2 o, ImVec2 display, MenuState &s, const MenuActions &actions) {
+  if (!s.riskWarningOpen) return;
+  DL()->AddRectFilled({0, 0}, display, IM_COL32(3, 7, 20, 180));
+  const ImVec2 a{o.x + (kSize.x - 520) * 0.5f, o.y + 100};
+  const ImVec2 b{a.x + 520, a.y + 300};
+  ui::Glass(a, b, 20, true, IM_COL32(120, 150, 255, 18));
+  ui::TextAt({a.x + 28, a.y + 44}, theme::GetFonts().title, theme::colour::Text(),
+             "USE AT YOUR OWN RISK");
+  ui::TextAt({a.x + 28, a.y + 92}, theme::GetFonts().body, theme::colour::Text2(),
+             s.riskWarningText.c_str());
+  ui::TextAt({a.x + 28, a.y + 164}, theme::GetFonts().body, theme::colour::Text3(),
+             "This warning is shown once. Server bans and account actions are your own "
+             "responsibility.");
+  ImGui::SetCursorScreenPos({a.x + 28, a.y + 222});
+  if (ui::GlassButton("risk_cancel", "CANCEL", {200, 42}, false, false, nullptr)) {
+    s.riskWarningOpen = false;
+  }
+  ImGui::SetCursorScreenPos({b.x - 28 - 220, a.y + 222});
+  if (ui::PrimaryButton("risk_accept", "ENABLE ANYWAY", {220, 42}, ui::Tone::Red)) {
+    for (MenuModuleRow &m : s.modules) {
+      if (m.stableKey != s.riskWarningModule) continue;
+      m.riskAccepted = true;
+      m.enabled = true;
+      if (actions.onAcceptRisk) actions.onAcceptRisk(m.stableKey);
+      if (actions.onToggleModule) actions.onToggleModule(m.stableKey, true);
+      break;
+    }
+    s.riskWarningOpen = false;
+  }
+}
+
 void ModuleSettingsPanel(ImVec2 o, ImVec2 display, MenuState &s, const MenuActions &actions) {
   DL()->AddRectFilled({0, 0}, display, IM_COL32(3, 7, 20, 150));
   const ImVec2 a{o.x + (kSize.x - 520) * 0.5f, o.y - 20};
@@ -102,8 +152,7 @@ void ModuleSettingsPanel(ImVec2 o, ImVec2 display, MenuState &s, const MenuActio
   at(520 - 66, 22);
   bool enabled = m.enabled;
   if (ui::Toggle("mod_on_settings", &enabled) && !unavailable) {
-    m.enabled = enabled;
-    if (actions.onToggleModule) actions.onToggleModule(m.stableKey, enabled);
+    ApplyModuleToggle(s, m, enabled, actions);
   }
   Rule(a, 18, 520 - 18, 64);
 
@@ -339,8 +388,7 @@ void ModsTab(ImVec2 o, MenuState &s, const MenuActions &actions) {
       ImGui::SetCursorScreenPos({b.x - 14 - 40, a.y + 115});
       bool enabled = m.enabled;
       if (ui::Toggle(toggleId, &enabled) && !unavailable) {
-        m.enabled = enabled;
-        if (actions.onToggleModule) actions.onToggleModule(m.stableKey, enabled);
+        ApplyModuleToggle(s, m, enabled, actions);
       }
       static const Icon starIcon = Icon::Star;
       ImGui::SetCursorScreenPos({b.x - 30, a.y + 6});
@@ -702,6 +750,7 @@ void RenderMenu(MenuState &s, const MenuActions &actions, ImVec2 display) {
     ui::TextAt({x + w * 0.5f, y + 20}, theme::GetFonts().bodyBold,
                IM_COL32(255, 255, 255, alpha), msg, true);
   }
+  RiskWarningModal(o, display, s, actions);
   ImGui::End();
   ImGui::PopStyleVar();
 }

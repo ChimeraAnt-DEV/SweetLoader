@@ -44,6 +44,8 @@ pl::menu::MenuModuleRow ParseModule(const json &obj) {
   row.favorite = obj.value("favorite", false);
   row.hasConfig = obj.value("has_config", false);
   row.unavailableReason = obj.value("unavailable", std::string{});
+  row.riskWarning = obj.value("risk_warning", std::string{});
+  row.riskAccepted = obj.value("risk_accepted", false);
   if (obj.contains("configs") && obj["configs"].is_array()) {
     for (const json &cfg : obj["configs"]) {
       pl::menu::MenuConfigRow config;
@@ -204,6 +206,7 @@ Java_org_chimeramc_client_preloader_PreloaderMenu_nativeDrainEvents(JNIEnv *env,
     const char *kind = "close";
     switch (event.kind) {
     case pl::menu::MenuEventKind::ToggleModule: kind = "toggle_module"; break;
+    case pl::menu::MenuEventKind::AcceptRisk: kind = "accept_risk"; break;
     case pl::menu::MenuEventKind::SetConfig: kind = "set_config"; break;
     case pl::menu::MenuEventKind::ToggleFavorite: kind = "toggle_favorite"; break;
     case pl::menu::MenuEventKind::Close: kind = "close"; break;

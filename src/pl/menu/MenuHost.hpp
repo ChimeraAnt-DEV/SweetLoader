@@ -42,7 +42,7 @@ struct InputFrame {
 };
 
 /** What a menu interaction asks the launcher to do. */
-enum class MenuEventKind { ToggleModule, SetConfig, ToggleFavorite, Close, Appearance, EditHud };
+enum class MenuEventKind { ToggleModule, AcceptRisk, SetConfig, ToggleFavorite, Close, Appearance, EditHud };
 
 /** One queued interaction. For {@link MenuEventKind::SetConfig}, {@code value} is "key=value". */
 struct MenuEvent {

@@ -99,11 +99,18 @@ struct MenuState {
   std::vector<MenuModuleRow> modules;
   /** A human-readable reason the catalogue is empty, shown in the placeholder. */
   std::string emptyReason;
+
+  /** The "use at your own risk" confirmation the player is looking at, if any. */
+  bool riskWarningOpen = false;
+  std::string riskWarningModule;
+  std::string riskWarningText;
 };
 
 /** Every interaction the menu can raise, so the caller owns the effects. */
 struct MenuActions {
   std::function<void(const std::string &stableKey, bool enabled)> onToggleModule;
+  /** The player accepted the one-time server-risk warning for this module. */
+  std::function<void(const std::string &stableKey)> onAcceptRisk;
   std::function<void(const std::string &stableKey, const std::string &key,
                      const std::string &value)>
       onSetConfig;
