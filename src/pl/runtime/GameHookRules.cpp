@@ -33,6 +33,7 @@ std::string g_minecraftVersion;
 // read from the UI thread; plain atomics hold a small numeric summary and a guarded string copy.
 std::atomic<int> g_lastMergeConflictCount{0};
 std::atomic<bool> g_lastRuleHadRenderIndex{false};
+std::atomic<bool> g_lastRuleMatchedVersion{false};
 std::atomic<std::uint64_t> g_lastRulesRevision{0};
 std::atomic<bool> g_rulesLoadAttempted{false};
 std::atomic<bool> g_rulesLoaded{false};
@@ -191,6 +192,8 @@ void ConfigureGameHookRules(std::string rulesPath, std::string minecraftVersion)
   g_rulesPath = std::move(rulesPath);
   g_minecraftVersion = std::move(minecraftVersion);
   g_lastRulesRevision.store(deliveredRevision, std::memory_order_relaxed);
+  // A new delivery may be for a different build, so the previous answer no longer holds.
+  g_lastRuleMatchedVersion.store(false, std::memory_order_release);
 }
 
 std::optional<GameHookSignatures> LoadConfiguredGameHookSignatures() {
@@ -283,6 +286,7 @@ std::optional<GameHookSignatures> LoadConfiguredGameHookSignatures() {
   }
 
   g_rulesLoaded.store(true, std::memory_order_release);
+  g_lastRuleMatchedVersion.store(true, std::memory_order_release);
   sweetLoaderLogger.info("Loaded SweetLoader runtime data for Minecraft {} ({} matching rule(s))",
                        minecraftVersion.empty() ? "<unknown>" : minecraftVersion, matchCount);
   return signatures;
@@ -335,6 +339,10 @@ bool MatchesConfiguredVersion(const std::string &minVersion,
 bool GameHookRulesConfigured() {
   std::lock_guard<std::mutex> lock(g_rulesMutex);
   return !g_rulesPath.empty();
+}
+
+bool GameHookRulesMatchedVersion() {
+  return g_lastRuleMatchedVersion.load(std::memory_order_acquire);
 }
 
 bool GameHookRulesLoadAttempted() {

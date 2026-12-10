@@ -42,7 +42,18 @@ struct InputFrame {
 };
 
 /** What a menu interaction asks the launcher to do. */
-enum class MenuEventKind { ToggleModule, AcceptRisk, SetConfig, ToggleFavorite, Close, Appearance, EditHud };
+enum class MenuEventKind {
+  ToggleModule,
+  AcceptRisk,
+  SetConfig,
+  ToggleFavorite,
+  Close,
+  Appearance,
+  EditHud,
+  ToggleCosmetic,
+  /** The player picked a controller profile in the Controller tab; {@code value} is its name. */
+  SetControllerProfile,
+};
 
 /** One queued interaction. For {@link MenuEventKind::SetConfig}, {@code value} is "key=value". */
 struct MenuEvent {
@@ -118,6 +129,18 @@ void Frame(float viewportWidth, float viewportHeight);
 
 /** @brief Replaces the module catalogue the Mods tab shows. Launcher thread. */
 void SetCatalogue(std::vector<MenuModuleRow> modules, std::string emptyReason);
+
+/** @brief Replaces the cosmetic catalogue the Cosmetics tab shows. Launcher thread. */
+void SetCosmetics(std::vector<MenuCosmeticRow> cosmetics);
+
+/**
+ * @brief Reports whether a controller is connected, and the active profile's name.
+ *
+ * <p>Launcher thread. The Controller tab is only shown while {@code connected} is true, so a player
+ * on a touch screen is not shown a tab with nothing to say.
+ */
+void SetControllerState(bool connected, std::string profileName,
+                        std::vector<std::string> profiles = {}, int activeIndex = 0);
 
 /** @brief Queues a touch event for the next frame. Launcher thread. */
 void PushTouch(const TouchInput &touch);

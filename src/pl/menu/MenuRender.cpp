@@ -50,7 +50,49 @@ std::string Keyed(const std::string &stableKey, const char *suffix) {
 }
 
 // ---- header -----------------------------------------------------------------------------------
+/** The tabs the header shows: always the four core tabs and Settings; Controller only with a pad. */
+std::vector<MenuTab> VisibleTabs(const MenuState &s) {
+  std::vector<MenuTab> tabs{MenuTab::Mods, MenuTab::Replay, MenuTab::Cosmetics, MenuTab::Voice};
+  if (s.controllerConnected) tabs.push_back(MenuTab::Controller);
+  tabs.push_back(MenuTab::Settings);
+  return tabs;
+}
+
+const char *TabLabel(MenuTab tab) {
+  switch (tab) {
+  case MenuTab::Mods: return "MODS";
+  case MenuTab::Replay: return "REPLAY";
+  case MenuTab::Cosmetics: return "COSMETICS";
+  case MenuTab::Voice: return "VC";
+  case MenuTab::Controller: return "PAD";
+  case MenuTab::Settings: return "SETTINGS";
+  }
+  return "MODS";
+}
+
+Icon TabIcon(MenuTab tab) {
+  switch (tab) {
+  case MenuTab::Mods: return Icon::Puzzle;
+  case MenuTab::Replay: return Icon::Replay;
+  case MenuTab::Cosmetics: return Icon::Cube;
+  case MenuTab::Voice: return Icon::Mic;
+  case MenuTab::Controller: return Icon::Gamepad;
+  case MenuTab::Settings: return Icon::Gear;
+  }
+  return Icon::Puzzle;
+}
+
 void Header(ImVec2 o, MenuState &s, const MenuActions &actions) {
+  // Drag handle: the brand block. The menu is a free-floating overlay, so the player can move it
+  // clear of the game's own HUD. The invisible button sits before (and under) the tab bar, so a
+  // tab click still wins the hit test.
+  ImGui::SetCursorScreenPos({o.x + 10, o.y + 6});
+  ImGui::InvisibleButton("##menu_drag", ImVec2(250, 48));
+  if (ImGui::IsItemActive() && ImGui::IsMouseDragging(0)) {
+    const ImVec2 delta = ImGui::GetIO().MouseDelta;
+    s.dragOffsetX += delta.x;
+    s.dragOffsetY += delta.y;
+  }
   float x = o.x + 18;
   for (const char *c = "CARAMEL CLIENT"; *c != '\0'; ++c) {
     const char ch[2] = {*c, '\0'};
@@ -59,18 +101,34 @@ void Header(ImVec2 o, MenuState &s, const MenuActions &actions) {
     x += ImGui::CalcTextSize(ch).x + 1.6f;
     ImGui::PopFont();
   }
-  static const char *labels[] = {"MODS", "REPLAY", "COSMETICS", "VC", "SETTINGS"};
-  static const Icon icons[] = {Icon::Puzzle, Icon::Replay, Icon::Cube, Icon::Mic, Icon::Gear};
-  constexpr int kReplayTab = static_cast<int>(MenuTab::Replay);
-  At(o, kSize.x * 0.5f - 280 + 40, 14);
-  int tab = static_cast<int>(s.tab);
-  if (ui::TabBar("tabs", labels, icons, 5, &tab, 112, kReplayTab)) {
-    if (tab == kReplayTab) {
+  // A grip beside the brand says the panel can be moved without a separate title bar.
+  ui::DrawIcon(Icon::Dots, {x + 8, o.y + 31}, 14, theme::colour::Text3());
+
+  const std::vector<MenuTab> tabs = VisibleTabs(s);
+  constexpr int kMaxTabs = 6;
+  const char *labels[kMaxTabs] = {};
+  Icon icons[kMaxTabs] = {};
+  int replayIndex = -1;
+  int current = 0;
+  for (int i = 0; i < static_cast<int>(tabs.size()) && i < kMaxTabs; ++i) {
+    labels[i] = TabLabel(tabs[static_cast<std::size_t>(i)]);
+    icons[i] = TabIcon(tabs[static_cast<std::size_t>(i)]);
+    if (tabs[static_cast<std::size_t>(i)] == MenuTab::Replay) replayIndex = i;
+    if (tabs[static_cast<std::size_t>(i)] == s.tab) current = i;
+  }
+  const float tabWidth = 108.0f;
+  const float barWidth = tabWidth * static_cast<float>(tabs.size());
+  At(o, (kSize.x - barWidth) * 0.5f, 14);
+  int selected = current;
+  if (ui::TabBar("tabs", labels, icons, static_cast<int>(tabs.size()), &selected, tabWidth,
+                 replayIndex)) {
+    const MenuTab next = tabs[static_cast<std::size_t>(selected)];
+    if (next == MenuTab::Replay) {
       // The replay engine is unfinished; the tab stays reachable only as a notice.
       s.toastTimer = 3.0f;
       s.toast = "The replay engine is being finished so you cannot enter here yet";
     } else {
-      s.tab = static_cast<MenuTab>(tab);
+      s.tab = next;
     }
   }
   At(o, kSize.x - 52, 16);
@@ -151,7 +209,7 @@ void ModuleSettingsPanel(ImVec2 o, ImVec2 display, MenuState &s, const MenuActio
   ui::TextAt({a.x + 68, a.y + 33}, theme::GetFonts().title, theme::colour::Text(), m.name.c_str());
   at(520 - 66, 22);
   bool enabled = m.enabled;
-  if (ui::Toggle("mod_on_settings", &enabled) && !unavailable) {
+  if (ui::Toggle("mod_on_settings", &enabled, !unavailable)) {
     ApplyModuleToggle(s, m, enabled, actions);
   }
   Rule(a, 18, 520 - 18, 64);
@@ -169,20 +227,35 @@ void ModuleSettingsPanel(ImVec2 o, ImVec2 display, MenuState &s, const MenuActio
   }
 
   ui::TextAt({a.x + 28, a.y + y}, theme::GetFonts().bodyMedium, theme::colour::Text2(), "Options");
-  y += 36;
+  y += 32;
 
-  if (m.configs.empty()) {
-    ui::TextAt({a.x + 28, a.y + y}, theme::GetFonts().body, theme::colour::Text3(),
-               "This module has no options.");
+  // The options list scrolls. A module with many entries used to be cut off at the panel's bottom
+  // edge, so the later options could not be reached at all. The list is a child with a finger-sized
+  // scrollbar, and a drag on it scrolls too.
+  const float listHeight = std::max(60.0f, (b.y - 70) - (a.y + y) - 8.0f);
+  ImGui::SetCursorScreenPos({a.x + 20, a.y + y});
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8, 8));
+  ImGui::BeginChild("##cfgscroll", ImVec2(480, listHeight), false, ImGuiWindowFlags_NoBackground);
+  if (ImGui::IsWindowHovered() && ImGui::IsMouseDragging(0) && !ImGui::IsAnyItemActive()) {
+    ImGui::SetScrollY(ImGui::GetScrollY() - ImGui::GetIO().MouseDelta.y);
   }
-
-  ImGui::PushItemWidth(464);
+  if (m.configs.empty()) {
+    ImGui::PushFont(theme::GetFonts().body);
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::colour::Text3());
+    ImGui::TextUnformatted("This module has no options.");
+    ImGui::PopStyleColor();
+    ImGui::PopFont();
+  }
+  float rowY = 0.0f;
   for (std::size_t i = 0; i < m.configs.size(); ++i) {
     MenuConfigRow &cfg = m.configs[i];
-    if (y > 520) break; // keep the panel from overflowing; the pack's fixed layout has no scroll
-    ui::TextAt({a.x + 28, a.y + y}, theme::GetFonts().bodyMedium, theme::colour::Text(),
-               cfg.label.c_str());
-    at(28, y + 18);
+    ImGui::PushFont(theme::GetFonts().bodyMedium);
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::colour::Text());
+    ImGui::SetCursorPos({0, rowY});
+    ImGui::TextUnformatted(cfg.label.c_str());
+    ImGui::PopStyleColor();
+    ImGui::PopFont();
+    ImGui::SetCursorPos({0, rowY + 20});
     const std::string id = Keyed(cfg.key, "cfg");
     if (cfg.kind == MenuConfigKind::Toggle) {
       bool v = cfg.floatValue > 0.5f;
@@ -201,12 +274,18 @@ void ModuleSettingsPanel(ImVec2 o, ImVec2 display, MenuState &s, const MenuActio
     } else {
       // A colour, a keybind or a text field has no in-game editor yet. It is shown with its value
       // rather than dropped, so the player is not told a module has no options it does have.
-      ui::TextAt({a.x + 28, a.y + y + 18}, theme::GetFonts().body, theme::colour::Text3(),
-                 cfg.value.empty() ? "Edit in the launcher" : cfg.value.c_str());
+      ImGui::PushFont(theme::GetFonts().body);
+      ImGui::PushStyleColor(ImGuiCol_Text, theme::colour::Text3());
+      ImGui::TextUnformatted(cfg.value.empty() ? "Edit in the launcher" : cfg.value.c_str());
+      ImGui::PopStyleColor();
+      ImGui::PopFont();
     }
-    y += 58;
+    rowY += 58;
   }
-  ImGui::PopItemWidth();
+  ImGui::SetCursorPos({0, rowY});
+  ImGui::Dummy(ImVec2(1, 1));
+  ImGui::EndChild();
+  ImGui::PopStyleVar();
 
   Rule(a, 18, 520 - 18, b.y - 70);
   // There is no default plumbed across the bridge (the row carries the current value only), so a
@@ -350,6 +429,12 @@ void ModsTab(ImVec2 o, MenuState &s, const MenuActions &actions) {
     ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, theme::colour::BlueLight());
     ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, theme::colour::BlueLight());
     ImGui::BeginChild("##modgrid", gridSize, false, ImGuiWindowFlags_NoBackground);
+    // A finger drag scrolls the grid. ImGui only scrolls on the wheel by default, so dragging the
+    // list did nothing on a phone; this maps a drag on empty grid space to scroll movement. A drag
+    // that started on a button leaves that button active, so it is not mistaken for a scroll.
+    if (ImGui::IsWindowHovered() && ImGui::IsMouseDragging(0) && !ImGui::IsAnyItemActive()) {
+      ImGui::SetScrollY(ImGui::GetScrollY() - ImGui::GetIO().MouseDelta.y);
+    }
     const float scrollY = ImGui::GetScrollY();
     const float clipTop = gridPos.y, clipBottom = gridPos.y + gridSize.y;
     for (std::size_t n = 0; n < rows.size(); ++n) {
@@ -387,7 +472,7 @@ void ModsTab(ImVec2 o, MenuState &s, const MenuActions &actions) {
       }
       ImGui::SetCursorScreenPos({b.x - 14 - 40, a.y + 115});
       bool enabled = m.enabled;
-      if (ui::Toggle(toggleId, &enabled) && !unavailable) {
+      if (ui::Toggle(toggleId, &enabled, !unavailable)) {
         ApplyModuleToggle(s, m, enabled, actions);
       }
       static const Icon starIcon = Icon::Star;
@@ -443,40 +528,158 @@ void ReplayTab(ImVec2 o, MenuState &s) {
 }
 
 // ---- Cosmetics --------------------------------------------------------------------------------
-void StudioTab(ImVec2 o, MenuState &s) {
+const char *CosmeticCategoryLabel(const std::string &category) {
+  if (category == "cape") return "Cape";
+  if (category == "pet") return "Pet";
+  return "Accessory";
+}
+
+void StudioTab(ImVec2 o, MenuState &s, const MenuActions &actions) {
   const ImVec2 l{o.x + 28, o.y + 84};
   ui::Glass(l, {l.x + 300, o.y + kSize.y - 28}, 16, false);
-  DL()->AddRectFilled({l.x + 22, l.y + 22}, {l.x + 278, l.y + 316}, IM_COL32(255, 255, 255, 240),
-                      20.f);
-  const char *msg = "The 3D skin preview renders here";
-  ImGui::PushFont(theme::GetFonts().title);
-  const ImVec2 ts = ImGui::CalcTextSize(msg, nullptr, false, 180);
-  ImGui::PopFont();
-  DL()->AddText(theme::GetFonts().title, theme::GetFonts().title->FontSize,
-                {l.x + 150 - ts.x * 0.5f, l.y + 169 - ts.y * 0.5f}, IM_COL32(28, 40, 84, 255), msg,
-                nullptr, 180);
-  Txt(l, 22, 348, "Rotation");
-  ImGui::SetCursorScreenPos({l.x + 22, l.y + 364});
-  ImGui::PushItemWidth(256);
-  ui::Slider("rot", &s.range, 0, 1);
-  ImGui::PopItemWidth();
-  static const Icon swapIcon = Icon::Swap;
-  ImGui::SetCursorScreenPos({l.x + 22, l.y + 400});
-  ui::GlassButton("rview", "Reset view", {256, 36}, false, false, &swapIcon);
+  Title(l, 22, 30, "Equipped");
 
+  const MenuCosmeticRow *cape = nullptr;
+  const MenuCosmeticRow *accessory = nullptr;
+  const MenuCosmeticRow *pet = nullptr;
+  for (const MenuCosmeticRow &c : s.cosmetics) {
+    if (!c.equipped) continue;
+    if (c.category == "cape") cape = &c;
+    else if (c.category == "pet") pet = &c;
+    else accessory = &c;
+  }
+  auto equippedRow = [&](float y, const char *label, const MenuCosmeticRow *row) {
+    ui::TextAt({l.x + 22, l.y + y}, theme::GetFonts().body, theme::colour::Text2(), label);
+    ui::TextAt({l.x + 22, l.y + y + 18}, theme::GetFonts().bodyMedium, theme::colour::Text(),
+               row != nullptr ? row->name.c_str() : "None");
+  };
+  equippedRow(84, "Cape", cape);
+  equippedRow(150, "Accessory", accessory);
+  equippedRow(216, "Pet", pet);
+  ui::TextAt({l.x + 22, l.y + 300}, theme::GetFonts().body, theme::colour::Text3(),
+             "Equipped cosmetics are applied live and saved on this device.");
+
+  // Catalogue: every cosmetic the launcher knows, filterable, with a real equip toggle. This
+  // replaces the old "preview renders here" placeholder, which had no data and no action.
   const float gx = l.x + 324;
   ImGui::SetCursorScreenPos({gx, l.y});
-  static const char *cats[] = {"All", "Capes", "Wings", "Hats"};
+  static const char *cats[] = {"All", "Capes", "Accessories", "Pets"};
   for (int i = 0; i < 4; ++i) {
-    if (ui::Chip(cats[i], s.category == i)) s.category = i;
+    if (ui::Chip(cats[i], s.cosmeticCategory == i)) s.cosmeticCategory = i;
     ImGui::SameLine(0, 6);
   }
-  ImVec2 e{gx, l.y + 372};
-  ui::Glass(e, {o.x + kSize.x - 28, o.y + kSize.y - 28}, 16, false);
-  ui::TextAt({e.x + 18, e.y + 24}, theme::GetFonts().bodyMedium, theme::colour::Text(),
-             "Equip cosmetics from the launcher; the studio preview is launcher-side.");
-  ImGui::SetCursorScreenPos({o.x + kSize.x - 28 - 164, e.y + 12});
-  ui::PrimaryButton("equip", "Open launcher", {136, 34}, Tone::Green);
+
+  const ImVec2 listPos{gx, l.y + 44};
+  const ImVec2 listSize{o.x + kSize.x - 28 - gx, o.y + kSize.y - 28 - listPos.y};
+  ImGui::SetCursorScreenPos(listPos);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+  ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 18.0f);
+  ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, IM_COL32(255, 255, 255, 10));
+  ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, theme::colour::Blue());
+  ImGui::BeginChild("##cosmetics", listSize, false, ImGuiWindowFlags_NoBackground);
+
+  std::vector<int> shown;
+  for (int i = 0; i < static_cast<int>(s.cosmetics.size()); ++i) {
+    const std::string &cat = s.cosmetics[static_cast<std::size_t>(i)].category;
+    if (s.cosmeticCategory == 1 && cat != "cape") continue;
+    if (s.cosmeticCategory == 2 && cat != "accessory") continue;
+    if (s.cosmeticCategory == 3 && cat != "pet") continue;
+    shown.push_back(i);
+  }
+
+  constexpr float rowH = 56.0f;
+  if (shown.empty()) {
+    ImGui::PushFont(theme::GetFonts().body);
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::colour::Text3());
+    ImGui::SetCursorPos({8, 8});
+    ImGui::TextUnformatted("No cosmetics in this category yet.");
+    ImGui::PopStyleColor();
+    ImGui::PopFont();
+  }
+  for (int n = 0; n < static_cast<int>(shown.size()); ++n) {
+    const int idx = shown[static_cast<std::size_t>(n)];
+    MenuCosmeticRow &c = s.cosmetics[static_cast<std::size_t>(idx)];
+    ImGui::SetCursorPos({0, n * rowH});
+    const ImVec2 a = ImGui::GetCursorScreenPos();
+    const ImVec2 b{a.x + listSize.x - 24, a.y + rowH - 8};
+    ui::Glass(a, b, 12, false);
+    ui::TextAt({a.x + 14, a.y + 18}, theme::GetFonts().bodyMedium, theme::colour::Text(),
+               c.name.c_str());
+    ui::TextAt({a.x + 14, a.y + 37}, theme::GetFonts().body, theme::colour::Text3(),
+               CosmeticCategoryLabel(c.category));
+    ImGui::SetCursorPos({listSize.x - 24 - 112, n * rowH + 11});
+    char id[96];
+    std::snprintf(id, sizeof id, "cos_%d", idx);
+    if (c.equipped) {
+      if (ui::GlassButton(id, "EQUIPPED", {96, 32}, false, true) && actions.onToggleCosmetic) {
+        actions.onToggleCosmetic(c.stableKey);
+      }
+    } else if (ui::PrimaryButton(id, "EQUIP", {96, 32}, Tone::Green) && actions.onToggleCosmetic) {
+      actions.onToggleCosmetic(c.stableKey);
+    }
+  }
+  ImGui::SetCursorPos({0, static_cast<float>(shown.size()) * rowH});
+  ImGui::Dummy(ImVec2(1, 1));
+  ImGui::EndChild();
+  ImGui::PopStyleColor(2);
+  ImGui::PopStyleVar(2);
+}
+
+// ---- Controller -------------------------------------------------------------------------------
+void ControllerTab(ImVec2 o, MenuState &s, const MenuActions &a) {
+  const float cw = (kSize.x - 84) * 0.5f;
+  const ImVec2 l{o.x + 28, o.y + 84}, r{l.x + cw + 28, l.y};
+  ui::Glass(l, {l.x + cw, o.y + kSize.y - 28}, 16, false);
+  ui::Glass(r, {r.x + cw, o.y + kSize.y - 28}, 16, false);
+
+  Title(l, 22, 30, "Controller");
+  ui::TextAt({l.x + 22, l.y + 82}, theme::GetFonts().body, theme::colour::Text2(), "Status");
+  ImGui::SetCursorScreenPos({l.x + 22, l.y + 102});
+  ui::StatusLabel("Connected", theme::colour::Green());
+  ui::TextAt({l.x + 22, l.y + 136}, theme::GetFonts().body, theme::colour::Text2(),
+             "Active profile");
+  if (s.controllerProfiles.empty()) {
+    // The launcher has not sent the list yet; show the name it did send rather than an empty box.
+    ui::TextAt({l.x + 22, l.y + 158}, theme::GetFonts().title, theme::colour::Text(),
+               s.controllerName.empty() ? "Default" : s.controllerName.c_str());
+  } else {
+    std::vector<const char *> names;
+    names.reserve(s.controllerProfiles.size());
+    for (const auto &name : s.controllerProfiles) names.push_back(name.c_str());
+    if (s.controllerProfileIndex < 0 ||
+        s.controllerProfileIndex >= static_cast<int>(names.size())) {
+      s.controllerProfileIndex = 0;
+    }
+    ImGui::SetCursorScreenPos({l.x + 22, l.y + 152});
+    int picked = s.controllerProfileIndex;
+    if (ui::Dropdown("ctrl_profile", names.data(), static_cast<int>(names.size()), &picked,
+                     cw - 44) &&
+        picked != s.controllerProfileIndex) {
+      s.controllerProfileIndex = picked;
+      s.controllerName = s.controllerProfiles[static_cast<std::size_t>(picked)];
+      if (a.onSetControllerProfile) a.onSetControllerProfile(s.controllerName);
+    }
+    ui::TextAt({l.x + 22, l.y + 202}, theme::GetFonts().body, theme::colour::Text3(),
+               "The choice is saved for this instance.");
+  }
+
+  Title(r, 22, 30, "Controls");
+  struct Row {
+    const char *key;
+    const char *action;
+  } rows[] = {{"D-pad / Left stick", "Move the highlight"},
+              {"A / Cross", "Press the highlighted control"},
+              {"B / Circle / Start", "Close the menu"},
+              {"L1 / R1", "Previous or next tab"}};
+  for (int i = 0; i < 4; ++i) {
+    ui::TextAt({r.x + 22, r.y + 84 + i * 44}, theme::GetFonts().bodyMedium, theme::colour::Text(),
+               rows[i].key);
+    ui::TextAt({r.x + 22, r.y + 102 + i * 44}, theme::GetFonts().body, theme::colour::Text3(),
+               rows[i].action);
+  }
+  ui::TextAt({r.x + 22, r.y + 276}, theme::GetFonts().body, theme::colour::Text3(),
+             "Remaps, deadzones and rumble live in the launcher's Controller settings, so a "
+             "profile stays with its instance.");
 }
 
 // ---- Voice ------------------------------------------------------------------------------------
@@ -652,11 +855,7 @@ void SettingsTab(ImVec2 o, MenuState &, const MenuActions &actions) {
   ui::TextAt({pa.x + 16, pa.y + 44}, const_cast<ImFont *>(body), theme::colour::Text2(),
              "Sample text on this panel");
 
-  if (changed) {
-    theme::ApplyAppearance(); // live: the whole menu already reads the new tokens
-    static bool dummy = false;
-    (void)dummy;
-  }
+  if (changed) theme::ApplyAppearance(); // live: every token is read from the appearance
   // Save once the finger lifts, so dragging a slider does not send an event per frame.
   static bool pendingSave = false;
   if (changed) pendingSave = true;
@@ -664,31 +863,6 @@ void SettingsTab(ImVec2 o, MenuState &, const MenuActions &actions) {
     pendingSave = false;
     if (actions.onSetAppearance) actions.onSetAppearance(theme::EncodeAppearance());
   }
-}
-
-// ---- HUD-layout editor ------------------------------------------------------------------------
-void RenderHudEditor(MenuState &s, ImVec2 display) {
-  ImDrawList *d = DL();
-  d->AddRectFilled({0, 0}, display, IM_COL32(4, 9, 28, 90));
-  if (s.showGrid) {
-    for (float x = 0; x < display.x; x += 40)
-      d->AddLine({x, 0}, {x, display.y}, IM_COL32(255, 255, 255, 14));
-    for (float y = 0; y < display.y; y += 40)
-      d->AddLine({0, y}, {display.x, y}, IM_COL32(255, 255, 255, 14));
-  }
-  const float cx = display.x * 0.5f;
-  const ImVec2 a{cx - 330, 20};
-  ui::Glass(a, {a.x + 660, a.y + 64}, 20, true);
-  ui::TextAt({a.x + 54, a.y + 32}, theme::GetFonts().title, theme::colour::Text(),
-             "Edit HUD layout");
-  ImGui::SetCursorScreenPos({a.x + 190, a.y + 23});
-  ui::CheckBox("snap", "Snap to grid", &s.snap);
-  ImGui::SetCursorScreenPos({a.x + 310, a.y + 23});
-  ui::CheckBox("grid", "Show grid", &s.showGrid);
-  ImGui::SetCursorScreenPos({a.x + 508, a.y + 14});
-  if (ui::GlassButton("hcancel", "Cancel", {70, 36})) s.hudEditing = false;
-  ImGui::SetCursorScreenPos({a.x + 586, a.y + 14});
-  if (ui::PrimaryButton("hsave", "Save", {64, 36}, Tone::Green)) s.hudEditing = false;
 }
 
 } // namespace
@@ -702,34 +876,45 @@ void RenderMenu(MenuState &s, const MenuActions &actions, ImVec2 display) {
                ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground |
                    ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                    ImGuiWindowFlags_NoBringToFrontOnFocus);
-  if (s.hudEditing) {
-    RenderHudEditor(s, display);
-    ImGui::End();
-    ImGui::PopStyleVar();
-    return;
-  }
+  // The panel is free-floating: the player can drag it by its header, and the offset is clamped so
+  // the whole panel stays reachable on the display.
+  const float baseX = (display.x - kSize.x) * 0.5f;
+  const float baseY = (display.y - kSize.y) * 0.5f;
+  const float limitX = std::max(0.0f, baseX);
+  const float limitY = std::max(0.0f, baseY);
+  s.dragOffsetX = std::max(-limitX, std::min(limitX, s.dragOffsetX));
+  s.dragOffsetY = std::max(-limitY, std::min(limitY, s.dragOffsetY));
+  const ImVec2 o{baseX + s.dragOffsetX, baseY + s.dragOffsetY};
   // The menu's glass panel is drawn straight over the game. There is deliberately no full-screen
   // scrim behind it: the panel is opaque enough to read against the world, and the scrim dimmed the
   // game for no benefit on a phone-sized display.
-  const ImVec2 o{(display.x - kSize.x) * 0.5f, (display.y - kSize.y) * 0.5f};
   ui::Glass(o, {o.x + kSize.x, o.y + kSize.y}, 18, true, IM_COL32(120, 150, 255, 14));
-  // Controller: the shoulder buttons cycle the tabs. The Replay tab is a notice only, so it is
-  // skipped rather than landed on.
+  // The Controller tab disappears the moment the pad does, so a stale selection must not leave the
+  // menu on a tab that no longer exists.
+  if (!s.controllerConnected && s.tab == MenuTab::Controller) s.tab = MenuTab::Mods;
+  // Controller: the shoulder buttons cycle the visible tabs. The Replay tab is a notice only, so it
+  // is skipped rather than landed on.
   if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)) {
     const int dir = ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) ? 1 : -1;
-    constexpr int kTabCount = 5;
-    int t = static_cast<int>(s.tab);
+    const std::vector<MenuTab> tabs = VisibleTabs(s);
+    const int n = static_cast<int>(tabs.size());
+    int idx = 0;
+    for (int i = 0; i < n; ++i) {
+      if (tabs[static_cast<std::size_t>(i)] == s.tab) idx = i;
+    }
+    int t = idx;
     do {
-      t = (t + dir + kTabCount) % kTabCount;
-    } while (t == static_cast<int>(MenuTab::Replay));
-    s.tab = static_cast<MenuTab>(t);
+      t = (t + dir + n) % n;
+    } while (tabs[static_cast<std::size_t>(t)] == MenuTab::Replay);
+    s.tab = tabs[static_cast<std::size_t>(t)];
   }
   Header(o, s, actions);
   switch (s.tab) {
   case MenuTab::Mods: ModsTab(o, s, actions); break;
   case MenuTab::Replay: s.tab = MenuTab::Mods; ModsTab(o, s, actions); break;
-  case MenuTab::Cosmetics: StudioTab(o, s); break;
+  case MenuTab::Cosmetics: StudioTab(o, s, actions); break;
   case MenuTab::Voice: VoiceTab(o, s); break;
+  case MenuTab::Controller: ControllerTab(o, s, actions); break;
   case MenuTab::Settings: SettingsTab(o, s, actions); break;
   }
   if (s.toastTimer > 0.0f) {

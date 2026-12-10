@@ -55,6 +55,14 @@ struct MenuModuleRow {
   std::vector<MenuConfigRow> configs;
 };
 
+/** One cosmetic in the Cosmetics tab. */
+struct MenuCosmeticRow {
+  std::string stableKey; ///< "cape:<id>", "accessory:<id>" or "pet:<id>".
+  std::string name;
+  std::string category; ///< "cape", "accessory" or "pet".
+  bool equipped = false;
+};
+
 /** The Mods tab's filter: the search text, the favourites-only toggle and a group chip. */
 struct MenuFilter {
   std::string search;

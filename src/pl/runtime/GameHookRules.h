@@ -68,6 +68,17 @@ bool MatchesConfiguredVersion(const std::string &minVersion,
 bool GameHookRulesConfigured();
 
 /**
+ * @brief Reports whether a signature rule matched the running Minecraft version.
+ *
+ * {@link GameHookRulesConfigured} only says the launcher handed over a path. A build with no
+ * matching rule (a new game update, or a version the rule set predates) resolves nothing, so a
+ * feature that hooks a fixed slot must stay off instead of installing against a guessed address.
+ * Call {@link LoadConfiguredGameHookSignatures} first when the answer is needed before the lazy
+ * parse has run.
+ */
+bool GameHookRulesMatchedVersion();
+
+/**
  * @brief Diagnostics: whether the rules have been loaded at least once this session.
  *
  * Distinguishes "did not hook because the rules were never delivered" from "loaded but nothing

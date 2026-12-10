@@ -10,6 +10,7 @@
 
 #include "pl/Logger.hpp"
 #include "pl/ipc/PlayerSnapshot.hpp"
+#include "pl/runtime/GameHookRules.h"
 #include "pl/runtime/SnapshotFreshness.hpp"
 #include "pl/runtime/SwapFrameBoundary.h"
 #include "pl/memory/Hook.hpp"
@@ -157,6 +158,18 @@ void *HookGetLocalPlayer(void *self) {
 } // namespace
 
 void InitLocalPlayerSource() {
+  if (g_hookInstalled.load(std::memory_order_relaxed)) {
+    return;
+  }
+  // The slot index is fixed, so it is only meaningful on a build the rule set covers. Without a
+  // matching rule the vtable layout is unknown and the hook would detour an unrelated function.
+  if (!GameHookRulesConfigured() ||
+      (!GameHookRulesMatchedVersion() &&
+       !LoadConfiguredGameHookSignatures().has_value())) {
+    sweetLoaderLogger.info(
+        "Local-player feed: no signature rule matches this build; staying off");
+    return;
+  }
   if (g_hookInstalled.exchange(true, std::memory_order_relaxed)) {
     return;
   }

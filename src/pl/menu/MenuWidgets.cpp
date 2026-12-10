@@ -215,6 +215,14 @@ void DrawIcon(Icon ic, ImVec2 c, float s, ImU32 col, float t) {
     d->AddLine({c.x - h * 0.3f, c.y + h * 0.15f}, {c.x, c.y + h * 0.8f}, col, t);
     d->AddLine({c.x + h * 0.3f, c.y + h * 0.15f}, {c.x, c.y + h * 0.8f}, col, t);
     break;
+  case Icon::Gamepad:
+    d->AddRect({c.x - h * 0.92f, c.y - h * 0.42f}, {c.x + h * 0.92f, c.y + h * 0.58f}, col,
+               h * 0.42f, 0, t);
+    d->AddLine({c.x - h * 0.52f, c.y + h * 0.05f}, {c.x - h * 0.18f, c.y + h * 0.05f}, col, t);
+    d->AddLine({c.x - h * 0.35f, c.y - h * 0.12f}, {c.x - h * 0.35f, c.y + h * 0.22f}, col, t);
+    d->AddCircleFilled({c.x + h * 0.34f, c.y - h * 0.08f}, h * 0.09f, col);
+    d->AddCircleFilled({c.x + h * 0.56f, c.y + h * 0.14f}, h * 0.09f, col);
+    break;
   }
 }
 
@@ -272,21 +280,26 @@ bool GlassButton(const char *id, const char *label, ImVec2 size, bool danger, bo
   return clicked;
 }
 
-bool Toggle(const char *id, bool *v) {
+bool Toggle(const char *id, bool *v, bool enabled) {
   const ImVec2 p = ImGui::GetCursorScreenPos();
   const ImVec2 size(40, 22);
   bool hov = false, held = false;
-  const bool clicked = Hit(id, p, size, &hov, &held);
+  const bool clicked = enabled && Hit(id, p, size, &hov, &held);
   if (clicked) *v = !*v;
   const float t = Anim(ImGui::GetID(id), *v ? 1.0f : 0.0f, 18.0f);
   ImDrawList *d = DL();
   if (t > 0.01f)
-    GradientRounded(p, {p.x + 40, p.y + 22}, 11, Mul(theme::colour::GreenLight(), t),
-                    Mul(theme::colour::GreenDark(), t));
-  d->AddRectFilled(p, {p.x + 40, p.y + 22}, theme::colour::White(int(26 * (1 - t))), 11);
-  d->AddRect(p, {p.x + 40, p.y + 22}, theme::colour::White(int(60 * (1 - t))), 11);
+    GradientRounded(p, {p.x + 40, p.y + 22}, 11,
+                    Mul(theme::colour::GreenLight(), enabled ? t : t * 0.35f),
+                    Mul(theme::colour::GreenDark(), enabled ? t : t * 0.35f));
+  d->AddRectFilled(p, {p.x + 40, p.y + 22},
+                   theme::colour::White(enabled ? int(26 * (1 - t)) : 12), 11);
+  d->AddRect(p, {p.x + 40, p.y + 22},
+             theme::colour::White(enabled ? int(60 * (1 - t)) : 34), 11);
   d->AddCircleFilled({p.x + 11 + 18 * t, p.y + 11}, 8.0f,
-                     *v ? IM_COL32(255, 255, 255, 255) : IM_COL32(190, 202, 235, 255));
+                     !enabled ? IM_COL32(120, 130, 155, 255)
+                              : (*v ? IM_COL32(255, 255, 255, 255)
+                                    : IM_COL32(190, 202, 235, 255)));
   return clicked;
 }
 

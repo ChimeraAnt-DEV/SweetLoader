@@ -25,7 +25,7 @@ enum class Tone { Green, Caramel, Blue, Red };
 /** The line-art glyphs the pack draws by hand (no icon font is shipped). */
 enum class Icon {
   Close, Check, Search, Down, Up, Left, Plus, Sliders, Hud, Swap, Dots,
-  Puzzle, Replay, Cube, Mic, Gear, Star, StarFill, Play, Map
+  Puzzle, Replay, Cube, Mic, Gear, Star, StarFill, Play, Map, Gamepad
 };
 
 // --- Surfaces ---------------------------------------------------------------------------------
@@ -58,7 +58,7 @@ void DashedRect(ImVec2 a, ImVec2 b, ImU32 color, float dash = 6.0f, float gap = 
 bool PrimaryButton(const char *id, const char *label, ImVec2 size, Tone tone = Tone::Green);
 bool GlassButton(const char *id, const char *label, ImVec2 size, bool danger = false,
                  bool active = false, const Icon *icon = nullptr);
-bool Toggle(const char *id, bool *value);
+bool Toggle(const char *id, bool *value, bool enabled = true);
 bool CheckBox(const char *id, const char *label, bool *value);
 bool Slider(const char *id, float *v, float lo, float hi);
 bool Chip(const char *label, bool active);

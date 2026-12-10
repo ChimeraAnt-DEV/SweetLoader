@@ -25,8 +25,8 @@
 
 namespace pl::menu {
 
-/** The five tabs, in the order the header shows them (the pack's order). */
-enum class MenuTab { Mods, Replay, Cosmetics, Voice, Settings };
+/** The menu tabs, in the order the header shows them. Controller is only present while a pad is. */
+enum class MenuTab { Mods, Replay, Cosmetics, Voice, Controller, Settings };
 
 /** The menu's whole mutable state. One instance lives on the render thread. */
 /** The "last world" card on the Mods tab. The launcher supplies the text and the picture. */
@@ -44,6 +44,20 @@ struct MenuState {
   bool availableOnly = true;
   LastWorldCard lastWorld;
   MenuTab tab = MenuTab::Mods;
+  /**
+   * Where the player has dragged the panel, relative to the centred position. The menu is a
+   * free-floating overlay, so the player can move it off the game's own HUD; the header brand block
+   * is the drag handle.
+   */
+  float dragOffsetX = 0.0f;
+  float dragOffsetY = 0.0f;
+  /** True while a controller is connected. The Controller tab only exists while this is true. */
+  bool controllerConnected = false;
+  /** The active controller profile name, pushed by the launcher ("" when unknown). */
+  std::string controllerName;
+  /** Every profile saved for the connected pad type, and the index of the active one. */
+  std::vector<std::string> controllerProfiles;
+  int controllerProfileIndex = 0;
   int profile = 0;
   int category = 0;
   /** The selected Mods-tab group chip; empty means "All". The Studio tab owns `category`. */
@@ -89,14 +103,12 @@ struct MenuState {
   /** The toast text. Empty uses the default notice. */
   std::string toast;
 
-  // HUD-layout editor
-  bool hudEditing = false;
-  bool snap = true;
-  bool showGrid = true;
-  int hudSel = 2;
-
   /** The module catalogue, refreshed by the caller when its revision changes. */
   std::vector<MenuModuleRow> modules;
+  /** The cosmetic catalogue the Cosmetics tab shows, refreshed by the launcher. */
+  std::vector<MenuCosmeticRow> cosmetics;
+  /** 0 all, 1 capes, 2 accessories (wings/hats), 3 pets. */
+  int cosmeticCategory = 0;
   /** A human-readable reason the catalogue is empty, shown in the placeholder. */
   std::string emptyReason;
 
@@ -121,11 +133,14 @@ struct MenuActions {
   std::function<void(const std::string &encoded)> onSetAppearance;
   /** The player asked to edit the HUD layout. */
   std::function<void()> onEditHud;
+  /** The player equipped/unequipped a cosmetic; the key is "category:id". */
+  std::function<void(const std::string &stableKey)> onToggleCosmetic;
+  /** The player picked a controller profile by name; the launcher binds it to this instance. */
+  std::function<void(const std::string &profileName)> onSetControllerProfile;
 };
 
 /**
- * Draws the whole menu centred in {@code display}, or the HUD-layout editor when
- * {@code state.hudEditing}. A no-op when {@code state.open} is false.
+ * Draws the whole menu centred in {@code display}. A no-op when {@code state.open} is false.
  *
  * <p>The caller must have an ImGui frame in progress on the game's GL context.
  */

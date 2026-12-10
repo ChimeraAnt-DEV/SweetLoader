@@ -32,7 +32,12 @@ std::atomic_bool g_backPressed{false};
 /// Guards the launcher-thread setters against the render-thread frame loop.
 std::mutex g_mutex;
 std::vector<MenuModuleRow> g_catalogue;
+std::vector<MenuCosmeticRow> g_cosmetics;
 std::string g_emptyReason;
+bool g_controllerConnected = false;
+std::string g_controllerName;
+std::vector<std::string> g_controllerProfiles;
+int g_controllerProfileIndex = 0;
 std::vector<TouchInput> g_pendingTouches;
 
 /// The "last world" card, as the launcher sent it. Guarded by g_mutex. The texture is built on the
@@ -77,6 +82,9 @@ constexpr int kMaxInitFailures = 5;
 
 /// Tracks the touch pointer ImGui is following, so a move without a fresh down still maps.
 bool g_touchActive = false;
+// Pixels of a vertical finger drag not yet turned into a wheel step. ImGui has no drag-to-scroll,
+// so a swipe is translated into wheel events; the list then scrolls under the finger.
+float g_touchScroll = 0.0f;
 ImVec2 g_lastTouchPos{0, 0};
 
 void PushEvent(MenuEvent event) {
@@ -112,6 +120,14 @@ MenuActions BuildActions() {
   // The player asked for the HUD layout editor, which the launcher owns (the HUD modules are its
   // own overlays).
   actions.onEditHud = []() { PushEvent(MenuEvent{MenuEventKind::EditHud, "hud_editor", ""}); };
+  actions.onToggleCosmetic = [](const std::string &key) {
+    PushEvent(MenuEvent{MenuEventKind::ToggleCosmetic, key, ""});
+  };
+  // The profile list belongs to the launcher, and so does the per-instance binding: the menu only
+  // names the choice, the launcher saves it for the instance that is running.
+  actions.onSetControllerProfile = [](const std::string &name) {
+    PushEvent(MenuEvent{MenuEventKind::SetControllerProfile, "controller_profile", name});
+  };
   actions.onClose = []() {
     g_open.store(false, std::memory_order_relaxed);
     PushEvent(MenuEvent{MenuEventKind::Close, "", ""});
@@ -147,22 +163,43 @@ void ApplyInput(float width, float height) {
       x *= width / t.viewportWidth;
       y *= height / t.viewportHeight;
     }
+    const float previousY = g_lastTouchPos.y;
     g_lastTouchPos = ImVec2(x, y);
     io.AddMousePosEvent(x, y);
     switch (t.action) {
     case 0: // ACTION_DOWN
       g_touchActive = true;
+      g_touchScroll = 0.0f;
       io.AddMouseButtonEvent(0, true);
       break;
     case 1: // ACTION_UP
       g_touchActive = false;
+      g_touchScroll = 0.0f;
       io.AddMouseButtonEvent(0, false);
       break;
     case 2: // ACTION_MOVE
-      if (g_touchActive) io.AddMouseButtonEvent(0, true);
+      if (g_touchActive) {
+        io.AddMouseButtonEvent(0, true);
+        // A drag that belongs to a slider or a held switch must not also scroll the list. The
+        // check reads the previous frame's active item, which is exactly the item the finger
+        // grabbed on the previous move.
+        if (!ImGui::IsAnyItemActive()) {
+          constexpr float kWheelStep = 24.0f;
+          g_touchScroll += y - previousY;
+          while (g_touchScroll <= -kWheelStep) {
+            io.AddMouseWheelEvent(0.0f, -1.0f);
+            g_touchScroll += kWheelStep;
+          }
+          while (g_touchScroll >= kWheelStep) {
+            io.AddMouseWheelEvent(0.0f, 1.0f);
+            g_touchScroll -= kWheelStep;
+          }
+        }
+      }
       break;
     case 3: // ACTION_CANCEL
       g_touchActive = false;
+      g_touchScroll = 0.0f;
       io.AddMouseButtonEvent(0, false);
       break;
     default:
@@ -362,6 +399,20 @@ void SetCatalogue(std::vector<MenuModuleRow> modules, std::string emptyReason) {
   g_emptyReason = std::move(emptyReason);
 }
 
+void SetCosmetics(std::vector<MenuCosmeticRow> cosmetics) {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  g_cosmetics = std::move(cosmetics);
+}
+
+void SetControllerState(bool connected, std::string profileName,
+                        std::vector<std::string> profiles, int activeIndex) {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  g_controllerConnected = connected;
+  g_controllerName = std::move(profileName);
+  g_controllerProfiles = std::move(profiles);
+  g_controllerProfileIndex = activeIndex;
+}
+
 void PushTouch(const TouchInput &touch) {
   std::lock_guard<std::mutex> lock(g_mutex);
   if (g_pendingTouches.size() > 64) return; // a stalled frame must not queue unbounded input
@@ -449,7 +500,12 @@ void Frame(float viewportWidth, float viewportHeight) {
   {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_state.modules = g_catalogue;
+    g_state.cosmetics = g_cosmetics;
     g_state.emptyReason = g_emptyReason;
+    g_state.controllerConnected = g_controllerConnected;
+    g_state.controllerName = g_controllerName;
+    g_state.controllerProfiles = g_controllerProfiles;
+    g_state.controllerProfileIndex = g_controllerProfileIndex;
   }
   g_state.open = true;
 

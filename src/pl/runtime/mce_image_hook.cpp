@@ -507,12 +507,21 @@ std::uint32_t CapeSubstitutionCount() {
 // ---------------------------------------------------------------------------------------------
 
 void InitMceImageHook() {
-  if (g_hookAttempted.exchange(true, std::memory_order_relaxed)) return;
+  if (g_hookAttempted.load(std::memory_order_relaxed)) return;
 
   if (!GameHookRulesConfigured()) {
     sweetLoaderLogger.warn("mce::Image hook: signature rules not delivered; not installing");
     return;
   }
+  // A build the rule set does not cover has no verified image-loader signature. Installing on a
+  // guessed match is how an unverified update (1.26.70) turns into a black screen, so stay off.
+  // Not marking the attempt here also lets a later rules delivery retry.
+  if (!GameHookRulesMatchedVersion() && !LoadConfiguredGameHookSignatures().has_value()) {
+    sweetLoaderLogger.warn(
+        "mce::Image hook: no signature rule matches this build; not installing");
+    return;
+  }
+  if (g_hookAttempted.exchange(true, std::memory_order_relaxed)) return;
   RunInitProbe();
   const std::uintptr_t loader = ResolveLoader();
   if (loader == 0 || !g_imagePathVerified.load(std::memory_order_relaxed)) {
