@@ -74,17 +74,6 @@ Java_org_chimeramc_client_preloader_PreloaderMenu_nativeInstallMenu(JNIEnv *, jc
   pl::menu::InstallMenu();
 }
 
-namespace {
-std::string JavaString(JNIEnv *env, jstring value) {
-  if (value == nullptr) return {};
-  const char *chars = env->GetStringUTFChars(value, nullptr);
-  if (chars == nullptr) return {};
-  std::string out(chars);
-  env->ReleaseStringUTFChars(value, chars);
-  return out;
-}
-} // namespace
-
 JNIEXPORT jboolean JNICALL
 Java_org_chimeramc_client_preloader_PreloaderMenu_nativeSetLastWorld(
     JNIEnv *env, jclass, jboolean present, jstring name, jstring line1, jstring line2, jint width,
@@ -99,8 +88,8 @@ Java_org_chimeramc_client_preloader_PreloaderMenu_nativeSetLastWorld(
       env->GetByteArrayRegion(rgba, 0, length, reinterpret_cast<jbyte *>(pixels.data()));
     }
   }
-  const bool ok = pl::menu::SetLastWorld(present == JNI_TRUE, JavaString(env, name),
-                                         JavaString(env, line1), JavaString(env, line2),
+  const bool ok = pl::menu::SetLastWorld(present == JNI_TRUE, JStringToUtf8(env, name),
+                                         JStringToUtf8(env, line1), JStringToUtf8(env, line2),
                                          static_cast<int>(width), static_cast<int>(height), pixels);
   return ok ? JNI_TRUE : JNI_FALSE;
 }
