@@ -88,10 +88,12 @@ void Header(ImVec2 o, MenuState &s, const MenuActions &actions) {
   // tab click still wins the hit test.
   ImGui::SetCursorScreenPos({o.x + 10, o.y + 6});
   ImGui::InvisibleButton("##menu_drag", ImVec2(250, 48));
-  if (ImGui::IsItemActive() && ImGui::IsMouseDragging(0)) {
+  if (ImGui::IsItemActive() && ImGui::IsMouseDragging(0, 6.0f)) {
+    // A tap on the brand is not a drag, and a delta from a stalled frame is clamped: an unbounded
+    // jump is how the panel used to end up somewhere else after a few opens.
     const ImVec2 delta = ImGui::GetIO().MouseDelta;
-    s.dragOffsetX += delta.x;
-    s.dragOffsetY += delta.y;
+    s.dragOffsetX += std::max(-80.0f, std::min(80.0f, delta.x));
+    s.dragOffsetY += std::max(-80.0f, std::min(80.0f, delta.y));
   }
   float x = o.x + 18;
   for (const char *c = "CARAMEL CLIENT"; *c != '\0'; ++c) {
@@ -139,8 +141,24 @@ void Header(ImVec2 o, MenuState &s, const MenuActions &actions) {
 }
 
 // ---- Mods -------------------------------------------------------------------------------------
+/// The pending edit for {@code key}, created on first use. Held until the launcher's catalogue
+/// confirms the change, so the control does not snap back for the round trip.
+MenuState::PendingEdit &RememberEdit(MenuState &s, const std::string &key) {
+  for (MenuState::PendingEdit &e : s.pendingEdits) {
+    if (e.key == key) {
+      e.ttl = 1.0f;
+      return e;
+    }
+  }
+  MenuState::PendingEdit fresh;
+  fresh.key = key;
+  fresh.ttl = 1.0f;
+  s.pendingEdits.push_back(std::move(fresh));
+  return s.pendingEdits.back();
+}
+
 /**
- * Applies a module toggle, asking for the one-time server-risk confirmation first when needed.
+ * Applies a module toggle, asking for the one-time server-risk confirmation first needed.
  *
  * <p>A server-decided module is not unavailable: it may run, but the server arbitrates the outcome
  * and automating it can break server rules. Refusing the toggle hid the module; this shows the
@@ -155,6 +173,7 @@ void ApplyModuleToggle(MenuState &s, MenuModuleRow &m, bool enabled,
     return;
   }
   m.enabled = enabled;
+  RememberEdit(s, m.stableKey).enabled = enabled;
   if (actions.onToggleModule) actions.onToggleModule(m.stableKey, enabled);
 }
 
@@ -259,17 +278,24 @@ void ModuleSettingsPanel(ImVec2 o, ImVec2 display, MenuState &s, const MenuActio
     const std::string id = Keyed(cfg.key, "cfg");
     if (cfg.kind == MenuConfigKind::Toggle) {
       bool v = cfg.floatValue > 0.5f;
-      if (ui::Toggle(id.c_str(), &v) && actions.onSetConfig) {
+      if (ui::Toggle(id.c_str(), &v)) {
         cfg.floatValue = v ? 1.0f : 0.0f;
-        actions.onSetConfig(m.stableKey, cfg.key, v ? "true" : "false");
+        RememberEdit(s, m.stableKey).configs.emplace_back(cfg.key, cfg.floatValue);
+        if (actions.onSetConfig) actions.onSetConfig(m.stableKey, cfg.key, v ? "true" : "false");
       }
     } else if (cfg.kind == MenuConfigKind::Slider) {
       float v = cfg.floatValue;
-      if (ui::Slider(id.c_str(), &v, cfg.floatMin, cfg.floatMax) && actions.onSetConfig) {
+      if (ui::Slider(id.c_str(), &v, cfg.floatMin, cfg.floatMax, 448.0f)) {
+        // The row is updated even when nothing is listening: the panel is the module's live value,
+        // and a control that only commits while a callback happens to be installed is a control
+        // that silently does nothing.
         cfg.floatValue = v;
-        char buf[32];
-        std::snprintf(buf, sizeof buf, "%.3f", v);
-        actions.onSetConfig(m.stableKey, cfg.key, buf);
+        RememberEdit(s, m.stableKey).configs.emplace_back(cfg.key, v);
+        if (actions.onSetConfig) {
+          char buf[32];
+          std::snprintf(buf, sizeof buf, "%.3f", v);
+          actions.onSetConfig(m.stableKey, cfg.key, buf);
+        }
       }
     } else {
       // A colour, a keybind or a text field has no in-game editor yet. It is shown with its value
@@ -357,17 +383,33 @@ void DrawLastWorld(ImVec2 o, const MenuState &s) {
 } // namespace
 
 void ModsTab(ImVec2 o, MenuState &s, const MenuActions &actions) {
-  static const char *profiles[] = {"Default", "PvP", "Survival"};
+  // The profiles are this instance's saved module sets, sent by the launcher. They used to be a
+  // hardcoded list of three names that changed nothing, so every instance looked like it was on the
+  // same profile no matter what was selected.
   Txt(o, 18, 86, "Profiles", false);
-  for (int i = 0; i < 3; ++i) {
+  const int shownProfiles = std::min<int>(5, static_cast<int>(s.profiles.size()));
+  for (int i = 0; i < shownProfiles; ++i) {
     const ImVec2 a{o.x + 18, o.y + 104 + i * 42};
     At(o, 18, 104 + i * 42);
     char id[16];
     std::snprintf(id, sizeof id, "prof%d", i);
-    if (ui::GlassButton(id, nullptr, {200, 36}, false, s.profile == i)) s.profile = i;
-    ui::TextAt({a.x + 14, a.y + 18}, theme::GetFonts().bodyMedium,
-               s.profile == i ? theme::colour::Text() : theme::colour::Text2(), profiles[i]);
-    ui::DrawIcon(Icon::Dots, {a.x + 180, a.y + 18}, 14, theme::colour::Text3());
+    const bool active = s.profileIndex == i;
+    if (ui::GlassButton(id, nullptr, {200, 36}, false, active)) {
+      if (actions.onSetProfile) actions.onSetProfile(s.profiles[static_cast<std::size_t>(i)]);
+    }
+    ImFont *face = theme::GetFonts().bodyMedium;
+    const std::string name = FitText(s.profiles[static_cast<std::size_t>(i)], face, 160.0f);
+    ui::TextAt({a.x + 14, a.y + 18}, face, active ? theme::colour::Text() : theme::colour::Text2(),
+               name.c_str());
+    if (active) ui::DrawIcon(Icon::Check, {a.x + 180, a.y + 18}, 13, theme::colour::Green());
+  }
+  if (shownProfiles == 0) {
+    ui::TextAt({o.x + 18, o.y + 112}, theme::GetFonts().body, theme::colour::Text3(),
+               "No profiles yet");
+  }
+  At(o, 18, 104 + shownProfiles * 42 + 6);
+  if (ui::GlassButton("prof_save", "Save current", {200, 32}, false, false)) {
+    if (actions.onSaveProfile) actions.onSaveProfile();
   }
   DL()->AddLine({o.x + 232, o.y + 78}, {o.x + 232, o.y + kSize.y - 24},
                 IM_COL32(255, 255, 255, 20));
@@ -515,7 +557,7 @@ void ReplayTab(ImVec2 o, MenuState &s) {
   ui::TextAt({r.x + 22, r.y + 126}, theme::GetFonts().body, theme::colour::Text(), "Buffer length");
   ImGui::SetCursorScreenPos({r.x + 22, r.y + 142});
   ImGui::PushItemWidth(rw);
-  ui::Slider("buf", &s.buffer, 0, 1);
+  ui::Slider("buf", &s.buffer, 0, 1, rw);
   ImGui::PopItemWidth();
   ui::TextAt({r.x + 22, r.y + 204}, theme::GetFonts().body, theme::colour::Text(), "Quality");
   ImGui::SetCursorScreenPos({r.x + 22 + rw - 150, r.y + 186});
@@ -702,10 +744,10 @@ void VoiceTab(ImVec2 o, MenuState &s) {
              "Microphone volume");
   ImGui::SetCursorScreenPos({l.x + 22, l.y + 200});
   ImGui::PushItemWidth(iw);
-  ui::Slider("mic", &s.micVol, 0, 1);
+  ui::Slider("mic", &s.micVol, 0, 1, iw);
   ui::TextAt({l.x + 22, l.y + 256}, theme::GetFonts().body, theme::colour::Text(), "Output volume");
   ImGui::SetCursorScreenPos({l.x + 22, l.y + 272});
-  ui::Slider("vol", &s.outVol, 0, 1);
+  ui::Slider("vol", &s.outVol, 0, 1, iw);
   ImGui::PopItemWidth();
   Title(r, 22, 30, "Voice chat");
   struct Row {
@@ -734,7 +776,7 @@ void VoiceTab(ImVec2 o, MenuState &s) {
              "Proximity range");
   ImGui::SetCursorScreenPos({r.x + 22, r.y + 312});
   ImGui::PushItemWidth(iw);
-  ui::Slider("range", &s.range, 0, 1);
+  ui::Slider("range", &s.range, 0, 1, iw);
   ImGui::PopItemWidth();
   static const Icon micIcon = Icon::Mic, closeIcon = Icon::Close;
   ImGui::SetCursorScreenPos({r.x + 22, r.y + 366});
@@ -748,7 +790,7 @@ void VoiceTab(ImVec2 o, MenuState &s) {
 // MenuState field that nothing else read, and none of it was saved. They are replaced by settings
 // that act: an accent colour, a panel colour, a glass option and the text contrast, all applied to
 // the menu immediately and saved by the launcher, plus the entry to the HUD layout editor.
-void SettingsTab(ImVec2 o, MenuState &, const MenuActions &actions) {
+void SettingsTab(ImVec2 o, MenuState &s, const MenuActions &actions) {
   theme::Appearance &ap = theme::GetAppearance();
   const float cw = (kSize.x - 84) * 0.5f;
   const ImVec2 l{o.x + 28, o.y + 84}, r{l.x + cw + 28, l.y};
@@ -783,7 +825,7 @@ void SettingsTab(ImVec2 o, MenuState &, const MenuActions &actions) {
   ImGui::SetCursorScreenPos({l.x + 22, l.y + 192});
   ImGui::PushItemWidth(cw - 44);
   float glass = static_cast<float>(ap.glassPercent) / 100.0f;
-  if (ui::Slider("glass_amt", &glass, 0.0f, 1.0f) && ap.glassOn) {
+  if (ui::Slider("glass_amt", &glass, 0.0f, 1.0f, cw - 44) && ap.glassOn) {
     ap.glassPercent = static_cast<int>(glass * 100.0f + 0.5f);
     changed = true;
   }
@@ -802,6 +844,13 @@ void SettingsTab(ImVec2 o, MenuState &, const MenuActions &actions) {
   if (ui::GlassButton("ap_reset", "Reset appearance", {cw - 44, 36}, true)) {
     ap = theme::Appearance{};
     changed = true;
+  }
+  // The panel is draggable, and a player who drags it somewhere awkward needs a way back without
+  // restarting the game.
+  ImGui::SetCursorScreenPos({l.x + 22, l.y + 418});
+  if (ui::GlassButton("pos_reset", "Centre the panel", {cw - 44, 36}, false)) {
+    s.dragOffsetX = 0.0f;
+    s.dragOffsetY = 0.0f;
   }
 
   // ---- Colour maker -------------------------------------------------------------------------
@@ -831,7 +880,7 @@ void SettingsTab(ImVec2 o, MenuState &, const MenuActions &actions) {
     ImGui::PushItemWidth(cw - 44);
     char id[8];
     std::snprintf(id, sizeof id, "hsv%d", i);
-    if (ui::Slider(id, channels[i], 0.0f, 1.0f)) colourEdited = true;
+    if (ui::Slider(id, channels[i], 0.0f, 1.0f, cw - 44)) colourEdited = true;
     ImGui::PopItemWidth();
   }
   if (colourEdited) {
@@ -871,11 +920,16 @@ void RenderMenu(MenuState &s, const MenuActions &actions, ImVec2 display) {
   if (!s.open) return;
   ImGui::SetNextWindowPos({0, 0});
   ImGui::SetNextWindowSize(display);
+  // The window must never scroll. Everything inside is placed at absolute screen coordinates, so a
+  // scrolled window moves the clip rect away from the controls: they stop drawing and stop
+  // responding, which is what "the menu became non-functional" was.
+  ImGui::SetNextWindowContentSize(display);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
   ImGui::Begin("##caramel", nullptr,
                ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground |
                    ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-                   ImGuiWindowFlags_NoBringToFrontOnFocus);
+                   ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollbar |
+                   ImGuiWindowFlags_NoScrollWithMouse);
   // The panel is free-floating: the player can drag it by its header, and the offset is clamped so
   // the whole panel stays reachable on the display.
   const float baseX = (display.x - kSize.x) * 0.5f;

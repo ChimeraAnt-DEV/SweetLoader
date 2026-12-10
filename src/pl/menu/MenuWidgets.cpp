@@ -8,6 +8,7 @@
 
 #include "pl/menu/MenuWidgets.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -321,10 +322,14 @@ bool CheckBox(const char *id, const char *label, bool *v) {
   return clicked;
 }
 
-bool Slider(const char *id, float *v, float lo, float hi) {
-  const float w = ImGui::GetContentRegionAvail().x;
+bool Slider(const char *id, float *v, float lo, float hi, float width) {
+  float w = width > 0.0f ? width : ImGui::GetContentRegionAvail().x;
   const ImVec2 p = ImGui::GetCursorScreenPos();
-  const ImVec2 size(w, 22);
+  // Never draw past the window's right edge: a slider that overflows its panel is drawn over the
+  // rest of the menu, and its thumb can land outside the panel entirely.
+  const float room = ImGui::GetWindowPos().x + ImGui::GetWindowSize().x - p.x - 8.0f;
+  if (room > 0.0f) w = std::min(w, room);
+  const ImVec2 size(std::max(w, 1.0f), 22);
   bool hov = false, held = false;
   Hit(id, p, size, &hov, &held);
   bool changed = false;

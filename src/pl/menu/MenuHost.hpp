@@ -53,6 +53,10 @@ enum class MenuEventKind {
   ToggleCosmetic,
   /** The player picked a controller profile in the Controller tab; {@code value} is its name. */
   SetControllerProfile,
+  /** The player picked a mod profile in the Mods tab; {@code value} is its name. */
+  SetProfile,
+  /** The player asked to save the current module set as a new profile. */
+  SaveProfile,
 };
 
 /** One queued interaction. For {@link MenuEventKind::SetConfig}, {@code value} is "key=value". */
@@ -141,6 +145,14 @@ void SetCosmetics(std::vector<MenuCosmeticRow> cosmetics);
  */
 void SetControllerState(bool connected, std::string profileName,
                         std::vector<std::string> profiles = {}, int activeIndex = 0);
+
+/**
+ * @brief Replaces the mod profiles the Mods tab lists, and marks the active one.
+ *
+ * <p>Launcher thread. A profile is a named set of enabled modules, saved per instance, so the
+ * column reflects what this instance will actually run rather than a fixed list of names.
+ */
+void SetProfiles(std::vector<std::string> names, int activeIndex);
 
 /** @brief Queues a touch event for the next frame. Launcher thread. */
 void PushTouch(const TouchInput &touch);

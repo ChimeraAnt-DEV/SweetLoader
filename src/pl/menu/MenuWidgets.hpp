@@ -60,7 +60,15 @@ bool GlassButton(const char *id, const char *label, ImVec2 size, bool danger = f
                  bool active = false, const Icon *icon = nullptr);
 bool Toggle(const char *id, bool *value, bool enabled = true);
 bool CheckBox(const char *id, const char *label, bool *value);
-bool Slider(const char *id, float *v, float lo, float hi);
+/**
+ * A horizontal slider.
+ *
+ * <p>{@code width} is the track length in pixels; 0 means "the rest of the current content
+ * region". Every call site passes an explicit width: the menu draws inside one full-screen window,
+ * so the content region there is the whole display and a slider that measured it drew a track
+ * across the game and put its thumb outside the panel.
+ */
+bool Slider(const char *id, float *v, float lo, float hi, float width = 0.0f);
 bool Chip(const char *label, bool active);
 bool SearchField(const char *id, char *buf, size_t cap, float width, const char *hint);
 bool TextField(const char *id, char *buf, size_t cap, float width);

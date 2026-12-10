@@ -18,6 +18,7 @@
 
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "pl/menu/MenuTypes.hpp"
@@ -58,7 +59,9 @@ struct MenuState {
   /** Every profile saved for the connected pad type, and the index of the active one. */
   std::vector<std::string> controllerProfiles;
   int controllerProfileIndex = 0;
-  int profile = 0;
+  /** The mod profiles saved for this instance, and the index of the active one. */
+  std::vector<std::string> profiles;
+  int profileIndex = 0;
   int category = 0;
   /** The selected Mods-tab group chip; empty means "All". The Studio tab owns `category`. */
   std::string group;
@@ -105,6 +108,21 @@ struct MenuState {
 
   /** The module catalogue, refreshed by the caller when its revision changes. */
   std::vector<MenuModuleRow> modules;
+
+  /**
+   * A control the player just moved, held over the incoming catalogue until the launcher confirms
+   * it. The launcher re-sends the whole catalogue after a toggle, so without this the switch (and a
+   * slider being dragged) snapped back to the old value for the length of the round trip, which is
+   * what the player feels as a delay.
+   */
+  struct PendingEdit {
+    std::string key; ///< the module's stable key
+    bool hasEnabled = false;
+    bool enabled = false;
+    std::vector<std::pair<std::string, float>> configs; ///< config key -> value
+    float ttl = 0.0f;
+  };
+  std::vector<PendingEdit> pendingEdits;
   /** The cosmetic catalogue the Cosmetics tab shows, refreshed by the launcher. */
   std::vector<MenuCosmeticRow> cosmetics;
   /** 0 all, 1 capes, 2 accessories (wings/hats), 3 pets. */
@@ -137,6 +155,10 @@ struct MenuActions {
   std::function<void(const std::string &stableKey)> onToggleCosmetic;
   /** The player picked a controller profile by name; the launcher binds it to this instance. */
   std::function<void(const std::string &profileName)> onSetControllerProfile;
+  /** The player picked a mod profile by name; the launcher applies it to this instance. */
+  std::function<void(const std::string &profileName)> onSetProfile;
+  /** The player asked to save the enabled set as a new mod profile. */
+  std::function<void()> onSaveProfile;
 };
 
 /**

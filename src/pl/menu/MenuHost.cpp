@@ -18,6 +18,7 @@
 #include "imgui_impl_opengl3.h"
 
 #include "pl/Logger.hpp"
+#include "pl/menu/MenuMerge.hpp"
 #include "pl/menu/MenuTheme.hpp"
 #include "pl/runtime/SwapFrameBoundary.h"
 
@@ -38,6 +39,8 @@ bool g_controllerConnected = false;
 std::string g_controllerName;
 std::vector<std::string> g_controllerProfiles;
 int g_controllerProfileIndex = 0;
+std::vector<std::string> g_profiles;
+int g_profileIndex = 0;
 std::vector<TouchInput> g_pendingTouches;
 
 /// The "last world" card, as the launcher sent it. Guarded by g_mutex. The texture is built on the
@@ -125,6 +128,10 @@ MenuActions BuildActions() {
   };
   // The profile list belongs to the launcher, and so does the per-instance binding: the menu only
   // names the choice, the launcher saves it for the instance that is running.
+  actions.onSetProfile = [](const std::string &name) {
+    PushEvent(MenuEvent{MenuEventKind::SetProfile, name, ""});
+  };
+  actions.onSaveProfile = []() { PushEvent(MenuEvent{MenuEventKind::SaveProfile, "", ""}); };
   actions.onSetControllerProfile = [](const std::string &name) {
     PushEvent(MenuEvent{MenuEventKind::SetControllerProfile, "controller_profile", name});
   };
@@ -413,6 +420,12 @@ void SetControllerState(bool connected, std::string profileName,
   g_controllerProfileIndex = activeIndex;
 }
 
+void SetProfiles(std::vector<std::string> names, int activeIndex) {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  g_profiles = std::move(names);
+  g_profileIndex = activeIndex;
+}
+
 void PushTouch(const TouchInput &touch) {
   std::lock_guard<std::mutex> lock(g_mutex);
   if (g_pendingTouches.size() > 64) return; // a stalled frame must not queue unbounded input
@@ -488,6 +501,14 @@ void Frame(float viewportWidth, float viewportHeight) {
     g_padStickX = 0.0f;
     g_padStickY = 0.0f;
     g_backPressed.store(false, std::memory_order_relaxed);
+    // A menu closed mid-drag never receives the ACTION_UP, so ImGui would keep the button held.
+    // On the next open that stale press counts as a drag on the header and moves the panel, which
+    // is why the menu crept to a new position after a few opens. Release it explicitly.
+    if (g_touchActive) {
+      g_touchActive = false;
+      g_touchScroll = 0.0f;
+      ImGui::GetIO().AddMouseButtonEvent(0, false);
+    }
     return;
   }
 
@@ -497,16 +518,22 @@ void Frame(float viewportWidth, float viewportHeight) {
 
   // Copy the catalogue under the lock, then render from the copy: the render thread must not hold
   // the launcher's mutex for the length of a frame.
+  std::vector<MenuModuleRow> fresh;
+  std::string emptyReason;
   {
     std::lock_guard<std::mutex> lock(g_mutex);
-    g_state.modules = g_catalogue;
+    fresh = g_catalogue;
+    emptyReason = g_emptyReason;
     g_state.cosmetics = g_cosmetics;
-    g_state.emptyReason = g_emptyReason;
     g_state.controllerConnected = g_controllerConnected;
     g_state.controllerName = g_controllerName;
     g_state.controllerProfiles = g_controllerProfiles;
     g_state.controllerProfileIndex = g_controllerProfileIndex;
+    g_state.profiles = g_profiles;
+    g_state.profileIndex = g_profileIndex;
   }
+  const float dt = ImGui::GetIO().DeltaTime > 0.0f ? ImGui::GetIO().DeltaTime : 1.0f / 60.0f;
+  MergeCatalogue(g_state, fresh, emptyReason, dt);
   g_state.open = true;
 
   ImGui_ImplOpenGL3_NewFrame();

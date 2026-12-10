@@ -188,6 +188,29 @@ compile_run MenuFilterTest \
   "$root/src/pl/menu/MenuFilter.cpp" \
   "$here/MenuFilterTest.cpp"
 
+# The menu's layout and input rules, driven through real ImGui frames with a null backend. Hit
+# testing, drag-to-scroll and the slider's mapping are the parts of the menu a screenshot cannot
+# verify and a device is not needed to check: an ImGui frame builds its draw lists in memory.
+# `--dump` also writes the Mods tab as an image, so the layout can be looked at off-device.
+echo "== MenuLayoutTest =="
+"$cxx" -std=c++20 -O1 -g -w -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS \
+  -I"$root/third_party/imgui" -I"$root/include" -I"$root/src" \
+  "$root/third_party/imgui/imgui.cpp" \
+  "$root/third_party/imgui/imgui_draw.cpp" \
+  "$root/third_party/imgui/imgui_tables.cpp" \
+  "$root/third_party/imgui/imgui_widgets.cpp" \
+  "$root/src/pl/menu/MenuTheme.cpp" \
+  "$root/src/pl/menu/MenuWidgets.cpp" \
+  "$root/src/pl/menu/MenuRender.cpp" \
+  "$root/src/pl/menu/MenuFilter.cpp" \
+  "$root/src/pl/menu/MenuMerge.cpp" \
+  "$here/MenuLayoutTest.cpp" \
+  -o "$work/MenuLayoutTest"
+"$work/MenuLayoutTest"
+if [[ -n "${MENU_LAYOUT_DUMP:-}" ]]; then
+  "$work/MenuLayoutTest" --dump "$MENU_LAYOUT_DUMP"
+fi
+
 # The `.universe` Rust-loader bridge: it resolves the loader's C ABI with RTLD_NOLOAD and must
 # report "unavailable" (and refuse every call) when the cdylib is not loaded, which is the host's
 # case. This is the fail-closed contract, so it is pinned here.

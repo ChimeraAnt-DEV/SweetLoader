@@ -137,6 +137,23 @@ Java_org_chimeramc_client_preloader_PreloaderMenu_nativeSetControllerState(
                                std::move(names), static_cast<int>(activeIndex));
 }
 
+JNIEXPORT void JNICALL
+Java_org_chimeramc_client_preloader_PreloaderMenu_nativeSetProfiles(JNIEnv *env, jclass,
+                                                                    jobjectArray names,
+                                                                    jint activeIndex) {
+  std::vector<std::string> out;
+  if (names != nullptr) {
+    const jsize count = env->GetArrayLength(names);
+    out.reserve(static_cast<std::size_t>(count));
+    for (jsize i = 0; i < count; ++i) {
+      auto element = static_cast<jstring>(env->GetObjectArrayElement(names, i));
+      out.push_back(JStringToUtf8(env, element));
+      if (element != nullptr) env->DeleteLocalRef(element);
+    }
+  }
+  pl::menu::SetProfiles(std::move(out), static_cast<int>(activeIndex));
+}
+
 JNIEXPORT jboolean JNICALL
 Java_org_chimeramc_client_preloader_PreloaderMenu_nativeSetAppearance(JNIEnv *env, jclass,
                                                                       jstring encoded) {
@@ -246,6 +263,8 @@ Java_org_chimeramc_client_preloader_PreloaderMenu_nativeDrainEvents(JNIEnv *env,
     case pl::menu::MenuEventKind::EditHud: kind = "edit_hud"; break;
     case pl::menu::MenuEventKind::ToggleCosmetic: kind = "toggle_cosmetic"; break;
     case pl::menu::MenuEventKind::SetControllerProfile: kind = "controller_profile"; break;
+    case pl::menu::MenuEventKind::SetProfile: kind = "set_profile"; break;
+    case pl::menu::MenuEventKind::SaveProfile: kind = "save_profile"; break;
     }
     array.push_back({{"kind", kind}, {"key", event.stableKey}, {"value", event.value}});
   }
