@@ -74,7 +74,18 @@ common causes, and only the first is in this repository:
 3. **The server does not speak NetherNet, or its signaling port is unreachable.** A Geyser server
    still on `transport: raknet`, a closed TCP 19132, or a NAT without `advertise-addresses` produces
    Terracotta before any client transport can help. Those are server-side settings; no launcher
-   change can make a RakNet-only server answer a NetherNet handshake.
+   change can make a RakNet-only server answer a NetherNet handshake. The server-side checklist is:
+
+   - Geyser build 1273 or newer (2.12.1), which is the first build that supports Bedrock 26.60;
+   - `bedrock.transport: nethernet` (or `both` while RakNet clients remain);
+   - `bedrock.port: 19132` open for **both TCP and UDP** — signaling is TCP, gameplay is UDP;
+   - `bedrock.signaling.advertise-addresses: ["<public IPv4>"]` when the server is behind NAT or in
+     a container;
+   - with `transport: both`, a `webrtc-port` different from the Bedrock port and open for UDP.
+
+   `InitialConnection-149` is the Terracotta case above. `InitialConnection-83` ("Door") is the
+   second stage failing — UDP blocked or a missing `advertise-addresses` — and `InitialConnection-13`
+   means the address answered neither transport.
 
 The game also implements its own NetherNet client. CaramelClient's `core/nethernet` package is not
 on the launch path (see its README), so this transport only matters when the launcher actually
