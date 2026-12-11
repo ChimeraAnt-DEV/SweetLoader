@@ -76,14 +76,14 @@ fn install_runtime() {
     });
 }
 
-fn log_info(message: &str) {
+pub(crate) fn log_info(message: &str) {
     #[cfg(target_os = "android")]
     log::info!("{message}");
     #[cfg(not(target_os = "android"))]
     eprintln!("[nethernet] {message}");
 }
 
-fn log_error(message: &str) {
+pub(crate) fn log_error(message: &str) {
     #[cfg(target_os = "android")]
     log::error!("{message}");
     #[cfg(not(target_os = "android"))]
@@ -147,8 +147,16 @@ pub extern "system" fn Java_org_chimeramc_client_core_nethernet_NativeNetherNet_
             previous.shutdown();
         }
         CANCELLED.store(false, Ordering::Release);
-        log_info(&format!("connecting to {url} as network id {network_id}"));
-        *slot = Some(Arc::new(Handle::connect(url, network_id)));
+        // The endpoint parser strips the credential before anything is logged or dialled. A URL it
+        // cannot use is refused here, before a worker is started, rather than failing asynchronously.
+        let endpoint = match nethernet_core::endpoint::parse_endpoint(&url) {
+            Ok(endpoint) => endpoint,
+            Err(e) => {
+                log_error(&format!("nativeConnect refused the signaling url: {e}"));
+                return 0;
+            }
+        };
+        *slot = Some(Arc::new(Handle::connect(endpoint, network_id)));
         1
     })
 }

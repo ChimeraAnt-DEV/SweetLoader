@@ -188,3 +188,27 @@
 - `examples/` holds worked packs (`example_universe`, `sky_islands`); a `tests/examples.rs` in
   `singularity-core` parses them through the real code so a stale field fails the build.
 - See `docs/universe-format.md` and `docs/singularity-format.md`.
+
+## NetherNet signaling transport (`nethernet-core` / `nethernet-jni`)
+
+- **The signaling URL may carry the Minecraft services token as `?token=…`** (the shape
+  CaramelClient's `ConnectionManagerTest` pins). `nethernet_core::endpoint::parse_endpoint` is the
+  only place that may read it: it removes the token from the dial URL and returns a redacted
+  `display_url`. Never log the raw URL and never put the token in a `TransportError` string.
+- `nethernet-jni` sends the token as `Authorization: <token>` (raw, not `Bearer`) plus `session-id`
+  and `request-id`, which is the real NetherNet WebSocket handshake. The token is the launcher's
+  PlayFab/MCToken; SweetLoader only carries it, it does not mint it.
+- **Two timeouts, not one.** `HANDSHAKE_TIMEOUT` (15 s) covers TCP/TLS/HTTP upgrade;
+  `IO_TIMEOUT` (250 ms) is applied to the established socket only. Setting the 250 ms poll timeout
+  before the handshake failed distant servers before their first frame.
+- Redirects are followed only to the same host and never from `wss` to `ws`; a cross-host redirect
+  is refused because it would forward the credential. HTTP 401/403/404/5xx are distinct
+  `service_refused` codes, and only retryable failures are retried.
+- An unparseable signaling frame during the handshake is fatal (`Malformed`) rather than silently
+  ignored; after `Connected` an unknown message is ignored for forward compatibility. Keepalives
+  are accepted before the typed deserialise.
+- Relayed ICE candidates are a bounded queue, not a single slot. The Kotlin side polls
+  `nativeTakeCandidate` one at a time, so overwriting lost the relay candidate on NAT'd servers.
+- A Terracotta error is not always this code: a Geyser server on `transport: raknet`, a closed TCP
+  19132, or a missing NAT `advertise-addresses` fails before the client transport is reached. See
+  `docs/nethernet-signaling.md` for the full boundary.

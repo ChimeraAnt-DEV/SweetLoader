@@ -103,6 +103,8 @@ pub enum Signal {
         code: String,
         message: String,
     },
+    /// A keepalive. Not a session message; it must not fail a handshake or reset a state.
+    Keepalive,
 }
 
 /// Why a server message could not be used.
@@ -157,6 +159,16 @@ pub fn parse_server_signal(frame: &[u8]) -> Result<Signal, SignalError> {
         .and_then(|v| v.as_str())
         .ok_or(SignalError::MissingField("type"))?
         .to_string();
+
+    // Keepalives are deliberately accepted before the typed deserialise: they are the one message a
+    // service sends that is not part of the session, and treating one as `Unsupported` would fail a
+    // handshake that is actually healthy.
+    if matches!(
+        kind.to_ascii_lowercase().as_str(),
+        "ping" | "pong" | "heartbeat" | "keepalive"
+    ) {
+        return Ok(Signal::Keepalive);
+    }
 
     let message: ServerSignal =
         serde_json::from_value(probe).map_err(|_| SignalError::Unsupported(kind.clone()))?;
@@ -295,6 +307,23 @@ mod tests {
     fn an_unknown_message_type_is_reported_with_its_name() {
         let err = parse_server_signal(br#"{"type":"teleport","x":1}"#).unwrap_err();
         assert_eq!(err, SignalError::Unsupported("teleport".into()));
+    }
+
+    #[test]
+    fn a_keepalive_is_accepted_before_the_typed_deserialise() {
+        for frame in [
+            &br#"{"type":"ping"}"#[..],
+            &br#"{"type":"pong","t":1}"#[..],
+            &br#"{"type":"heartbeat"}"#[..],
+            &br#"{"type":"KeepAlive"}"#[..],
+        ] {
+            assert_eq!(
+                parse_server_signal(frame).unwrap(),
+                Signal::Keepalive,
+                "frame {}",
+                String::from_utf8_lossy(frame)
+            );
+        }
     }
 
     #[test]

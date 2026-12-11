@@ -60,14 +60,17 @@ Dependencies are fetched at configure time and pinned by commit in `CMakeLists.t
 ## The Rust engine (`rust/`)
 
 The two mod formats are backed by Rust crates under `rust/`, cross-compiled for `arm64-v8a` into
-`libcaramel_universe.so` and `libcaramel_singularity.so`:
+`libcaramel_universe.so` and `libcaramel_singularity.so`. The NetherNet signaling transport is the
+third cdylib, `libsweetloader_nethernet.so`:
 
 | Crate              | Role                                                                     |
 | ------------------ | ------------------------------------------------------------------------ |
 | `universe-core`    | `.universe` manifest, Ed25519 signing, permissions, ZIP reader/extractor, load order |
 | `singularity-core` | `.singularity` world generation: noise, biomes, structures, mesher, fluids, physics |
+| `nethernet-core`   | NetherNet signaling: endpoint parsing and token redaction, messages, framing, backoff, state machine |
 | `universe-jni`     | the `.universe` cdylib: JNI entry points + a C ABI the C++ bridge calls   |
 | `singularity-jni`  | the `.singularity` cdylib                                                 |
+| `nethernet-jni`    | the NetherNet signaling cdylib (`libsweetloader_nethernet.so`), 14 JNI exports |
 | `caramel-cli`      | packs a directory into a package, signs it, verifies it, keygens, inspects |
 
 The C++ runtime reaches the loader through `pl/engine/UniverseBridge.cpp`, which resolves the
@@ -176,6 +179,8 @@ the wrong function.
 
 - `docs/universe-format.md` — the `.universe` mod format: manifest, signature, permissions, lifecycle.
 - `docs/singularity-format.md` — the `.singularity` world-gen format: manifest, determinism, pipeline.
+- `docs/nethernet-signaling.md` — the NetherNet signaling transport, its auth header contract, and
+  what a Terracotta error can and cannot be fixed by in this repository.
 - `docs/player-render-hook.md` — the player-render seam the cosmetics renderer uses.
 - `docs/mce-image-pipeline.md` — the engine image-loader seam.
 - `docs/native-cosmetic-render-route.md` — why the engine-geometry route is not reachable.
