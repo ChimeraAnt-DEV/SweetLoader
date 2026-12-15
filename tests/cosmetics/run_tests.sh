@@ -143,6 +143,13 @@ compile_run CosmeticSocketProtocolTest \
   "$root/src/pl/cosmetics/network/CosmeticSocketProtocol.cpp" \
   "$here/CosmeticSocketProtocolTest.cpp"
 
+# The replay container: a recorded session is a tick-indexed packet stream that the player feeds
+# back to the game's deserializer, so a file that is wrong in any way must be refused rather than
+# repaired. Pure bytes, so it is verified here rather than on a device.
+compile_run ReplayArchiveTest \
+  "$root/src/pl/replay/ReplayArchive.cpp" \
+  "$here/ReplayArchiveTest.cpp"
+
 compile_run NativeCosmeticDataTest \
   "$root/src/pl/cosmetics/NativeCosmeticData.cpp" \
   "$root/src/pl/cosmetics/NativeModelMatrix.cpp" \
