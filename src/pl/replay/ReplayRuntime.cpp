@@ -197,6 +197,10 @@ void StartReplayRuntime() {
       sweetLoaderLogger.warn("Replay: /replay is unavailable: {}", hookError);
     }
 
+    // The pump starts even with no note: a `/replay` line still has to be answered, and the answer
+    // is produced on this thread. Without a session it says there is nothing to record into.
+    std::thread(PumpLoop).detach();
+
     if (path.empty()) {
       sweetLoaderLogger.info("Replay: no recording requested for this launch");
       return;
@@ -270,8 +274,6 @@ void StartReplayRuntime() {
     g_session = std::make_unique<ReplaySession>(std::move(hooks), config.enabled);
     sweetLoaderLogger.info("Replay: armed into {}{}", config.directory,
                            config.enabled ? " (records on join)" : "");
-
-    std::thread(PumpLoop).detach();
   });
 }
 
