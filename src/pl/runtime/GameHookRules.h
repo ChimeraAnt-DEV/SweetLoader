@@ -24,6 +24,13 @@ struct GameHookSignatures {
    * is what SwapCapeImage needs. Empty when the build has no verified pattern.
    */
   std::string imageLoaderSig;
+  /**
+   * `LoopbackPacketSender::sendToServer(Packet&)`, resolved by byte signature (the class exports no
+   * symbol). The replay command hook detours it to swallow a `/replay` CommandRequest before the
+   * server ever sees it. Empty when the build has no verified pattern, which the hook reports as
+   * "/replay is unavailable" instead of installing a detour on a guess.
+   */
+  std::string sendToServerSig;
 };
 
 void ConfigureGameHookRules(std::string rulesPath, std::string minecraftVersion);

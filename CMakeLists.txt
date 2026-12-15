@@ -54,6 +54,8 @@ set(SWEETLOADER_SOURCES
         src/pl/replay/ReplayConfig.cpp
         src/pl/replay/ReplaySession.cpp
         src/pl/replay/ReplayRuntime.cpp
+        src/pl/replay/ReplayCommand.cpp
+        src/pl/replay/ReplayCommandHook.cpp
         src/pl/cosmetics/geometry/BedrockModelParser.cpp
         src/pl/cosmetics/NativeModelMatrix.cpp
         src/pl/cosmetics/NativeCosmeticData.cpp

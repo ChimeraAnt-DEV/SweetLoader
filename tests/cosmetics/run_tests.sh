@@ -178,6 +178,12 @@ compile_run ReplayConfigTest \
   "$root/src/pl/replay/ReplayConfig.cpp" \
   "$here/ReplayConfigTest.cpp"
 
+# `/replay` parsing decides whether a packet is swallowed, so the boundary cases (a longer command
+# word, an unknown verb, case and spacing) are pinned here instead of in a match.
+compile_run ReplayCommandTest \
+  "$root/src/pl/replay/ReplayCommand.cpp" \
+  "$here/ReplayCommandTest.cpp"
+
 compile_run ReplaySessionTest \
   "$root/src/pl/replay/ReplaySession.cpp" \
   "$here/ReplaySessionTest.cpp"

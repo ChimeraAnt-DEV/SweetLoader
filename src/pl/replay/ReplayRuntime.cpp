@@ -1,20 +1,27 @@
 /**
  * @file ReplayRuntime.cpp
- * @brief Reads the recording note and pumps the session from a background thread.
+ * @brief Reads the recording note, pumps the session, and answers `/replay`.
  */
 
 #include "pl/replay/ReplayRuntime.hpp"
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <memory>
 #include <mutex>
+#include <system_error>
 #include <thread>
 
 #include "pl/Logger.hpp"
 #include "pl/memory/Vtable.hpp"
 #include "pl/replay/PacketCaptureHook.hpp"
 #include "pl/replay/PacketCodec.hpp"
+#include "pl/replay/ReplayCommand.hpp"
+#include "pl/replay/ReplayCommandHook.hpp"
 #include "pl/replay/ReplayConfig.hpp"
 #include "pl/replay/ReplayController.hpp"
 #include "pl/replay/ReplaySession.hpp"
@@ -30,22 +37,30 @@ namespace {
 
 constexpr const char *kModuleName = "libminecraftpe.so";
 constexpr auto kPumpInterval = std::chrono::milliseconds(50);
+constexpr const char *kExtension = ".crpl";
+constexpr std::size_t kMaxListed = 20;
 
 std::once_flag g_started;
-std::mutex g_statusMutex;
+std::mutex g_mutex;
 std::string g_lastError;
 std::string g_lastFile;
+std::string g_directory;
 std::string g_state = "idle";
+std::string g_reply;
 bool g_configured = false;
 bool g_enabled = false;
 std::uint64_t g_starts = 0;
 std::uint64_t g_stops = 0;
+std::uint64_t g_replySeq = 0;
 std::string g_configPath;
 
 // Owned by the pump thread once it starts; the packet hook holds a raw capture pointer that lives
 // inside the controller, and the controller is never destroyed while the hook is installed.
 std::unique_ptr<ReplayController> g_controller;
 std::unique_ptr<ReplaySession> g_session;
+
+/** 1 = start, 2 = stop; written by any thread, consumed by the pump thread. */
+std::atomic<int> g_pending{0};
 
 std::uint64_t NowUnixMillis() {
   return static_cast<std::uint64_t>(
@@ -62,23 +77,93 @@ std::uint64_t SteadyMillis() {
 }
 
 void SetStatus(const char *state, std::string error) {
-  std::lock_guard<std::mutex> lock(g_statusMutex);
+  std::lock_guard<std::mutex> lock(g_mutex);
   g_state = state;
   if (!error.empty()) g_lastError = std::move(error);
+}
+
+void SetReply(std::string text) {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  g_reply = std::move(text);
+  ++g_replySeq;
+  if (!g_reply.empty()) sweetLoaderLogger.info("Replay: {}", g_reply);
+}
+
+std::string BaseName(const std::string &path) {
+  const auto slash = path.find_last_of('/');
+  return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
+std::string HumanBytes(std::uint64_t bytes) {
+  char text[32];
+  if (bytes >= 1024ull * 1024ull) {
+    std::snprintf(text, sizeof(text), "%.1f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+  } else if (bytes >= 1024ull) {
+    std::snprintf(text, sizeof(text), "%.1f kB", static_cast<double>(bytes) / 1024.0);
+  } else {
+    std::snprintf(text, sizeof(text), "%llu B", static_cast<unsigned long long>(bytes));
+  }
+  return text;
+}
+
+/** The one-line answer to `/replay status`. */
+std::string DescribeStatus(const ReplayRuntimeStatus &status) {
+  if (!status.configured) return "Replay: no recording note for this launch";
+  if (status.state == "recording") {
+    return "Replay: recording (" + std::to_string(status.accepted) + " packets, " +
+           HumanBytes(status.bytes) + ")";
+  }
+  if (status.state == "failed") {
+    return "Replay: failed - " + (status.lastError.empty() ? "no reason given" : status.lastError);
+  }
+  if (!status.lastFile.empty()) return "Replay: idle. Last: " + BaseName(status.lastFile);
+  return "Replay: idle. /replay start begins a recording";
 }
 
 void PumpLoop() {
   while (true) {
     const bool inWorld = pl::runtime::IsLocalPlayerAvailable();
-    g_session->Pump(inWorld);
 
-    const auto state = g_session->state();
-    if (state == ReplaySession::State::Recording) {
-      SetStatus("recording", {});
-    } else if (state == ReplaySession::State::Failed) {
-      SetStatus("failed", g_session->lastError());
-    } else {
-      SetStatus("idle", {});
+    // A command is executed here, never on the thread that asked: installing or removing the
+    // packet detour takes a pattern scan, and stopping from the render thread would race the
+    // capture the detour is writing into.
+    const int pending = g_pending.exchange(0);
+    if (pending == 1) {
+      std::string why;
+      if (g_session == nullptr) {
+        SetReply("Replay: no recording note for this launch");
+      } else if (!inWorld) {
+        SetReply("Replay: join a world first");
+      } else if (g_session->StartNow(why)) {
+        SetReply("Replay: recording started");
+      } else {
+        SetReply("Replay: could not start - " + why);
+      }
+    } else if (pending == 2) {
+      std::string why;
+      if (g_session != nullptr && g_session->StopNow(why)) {
+        std::string written;
+        {
+          std::lock_guard<std::mutex> lock(g_mutex);
+          written = g_lastFile;
+        }
+        SetReply(written.empty() ? "Replay: recording stopped"
+                                 : "Replay: saved " + BaseName(written));
+      } else if (g_session != nullptr) {
+        SetReply("Replay: could not stop - " + why);
+      }
+    }
+
+    if (g_session != nullptr) {
+      g_session->Pump(inWorld);
+      const auto state = g_session->state();
+      if (state == ReplaySession::State::Recording) {
+        SetStatus("recording", {});
+      } else if (state == ReplaySession::State::Failed) {
+        SetStatus("failed", g_session->lastError());
+      } else {
+        SetStatus("idle", {});
+      }
     }
 
     std::this_thread::sleep_for(kPumpInterval);
@@ -88,7 +173,7 @@ void PumpLoop() {
 }  // namespace
 
 void ConfigureReplayRuntime(std::string configPath) {
-  std::lock_guard<std::mutex> lock(g_statusMutex);
+  std::lock_guard<std::mutex> lock(g_mutex);
   g_configPath = std::move(configPath);
 }
 
@@ -96,13 +181,22 @@ void StartReplayRuntime() {
   std::call_once(g_started, [] {
     std::string path;
     {
-      std::lock_guard<std::mutex> lock(g_statusMutex);
+      std::lock_guard<std::mutex> lock(g_mutex);
       path = g_configPath;
     }
     if (path.empty()) {
       const char *fromEnv = std::getenv("CARAMEL_REPLAY_CONFIG");
       if (fromEnv != nullptr) path = fromEnv;
     }
+
+    // The command hook is installed even without a note: a player typing `/replay` must get an
+    // answer, and the packet must be swallowed either way, or the server would reject an unknown
+    // command and the client would print that rejection into chat.
+    std::string hookError;
+    if (!InstallReplayCommandHook(hookError)) {
+      sweetLoaderLogger.warn("Replay: /replay is unavailable: {}", hookError);
+    }
+
     if (path.empty()) {
       sweetLoaderLogger.info("Replay: no recording requested for this launch");
       return;
@@ -114,24 +208,24 @@ void StartReplayRuntime() {
       // A missing file is the normal case; a malformed one is the launcher's bug and is named.
       if (error != "missing") {
         sweetLoaderLogger.warn("Replay: the config at {} is unusable: {}", path, error);
-        std::lock_guard<std::mutex> lock(g_statusMutex);
+        std::lock_guard<std::mutex> lock(g_mutex);
         g_lastError = error;
       }
       return;
     }
 
-    g_configured = true;
-    g_enabled = config.enabled;
-    if (!config.enabled) {
-      sweetLoaderLogger.info("Replay: recording is switched off");
-      return;
+    {
+      std::lock_guard<std::mutex> lock(g_mutex);
+      g_configured = true;
+      g_enabled = config.enabled;
+      g_directory = config.directory;
     }
 
     const PacketCodec codec({&pl::memory::resolveVtable}, kModuleName);
     if (!codec.ready()) {
       sweetLoaderLogger.warn(
           "Replay: the packet stream vtables did not resolve; recording is unavailable");
-      std::lock_guard<std::mutex> lock(g_statusMutex);
+      std::lock_guard<std::mutex> lock(g_mutex);
       g_lastError = "the packet stream vtables did not resolve";
       return;
     }
@@ -152,7 +246,7 @@ void StartReplayRuntime() {
       auto clock = std::make_shared<TickClock>(SteadyMillis());
       g_controller->SetTickSource([clock] { return clock->TickAt(SteadyMillis()); });
       {
-        std::lock_guard<std::mutex> lock(g_statusMutex);
+        std::lock_guard<std::mutex> lock(g_mutex);
         ++g_starts;
       }
       return true;
@@ -161,7 +255,7 @@ void StartReplayRuntime() {
       std::string outPath;
       if (!g_controller->Stop(outPath, why)) return false;
       {
-        std::lock_guard<std::mutex> lock(g_statusMutex);
+        std::lock_guard<std::mutex> lock(g_mutex);
         ++g_stops;
         g_lastFile = outPath;
       }
@@ -171,8 +265,11 @@ void StartReplayRuntime() {
       return true;
     };
 
-    g_session = std::make_unique<ReplaySession>(std::move(hooks), true);
-    sweetLoaderLogger.info("Replay: armed; recording into {}", config.directory);
+    // `config.enabled` is the launcher's auto-record switch, not a gate on the whole subsystem:
+    // with it off, a recording still starts when the player asks for one.
+    g_session = std::make_unique<ReplaySession>(std::move(hooks), config.enabled);
+    sweetLoaderLogger.info("Replay: armed into {}{}", config.directory,
+                           config.enabled ? " (records on join)" : "");
 
     std::thread(PumpLoop).detach();
   });
@@ -180,14 +277,17 @@ void StartReplayRuntime() {
 
 ReplayRuntimeStatus ReadReplayRuntimeStatus() {
   ReplayRuntimeStatus status;
-  std::lock_guard<std::mutex> lock(g_statusMutex);
+  std::lock_guard<std::mutex> lock(g_mutex);
   status.configured = g_configured;
   status.enabled = g_enabled;
   status.state = g_state;
   status.lastError = g_lastError;
   status.lastFile = g_lastFile;
+  status.directory = g_directory;
   status.starts = g_starts;
   status.stops = g_stops;
+  status.reply = g_reply;
+  status.replySeq = g_replySeq;
   if (g_controller != nullptr) {
     const auto stats = g_controller->recorderStats();
     status.accepted = stats.accepted;
@@ -195,6 +295,60 @@ ReplayRuntimeStatus ReadReplayRuntimeStatus() {
     status.bytes = stats.bytes;
   }
   return status;
+}
+
+std::string RunReplayCommand(std::string_view line) {
+  const ReplayCommand command = ParseReplayCommand(line);
+  switch (command.verb) {
+    case ReplayVerb::None:
+      return {};
+    case ReplayVerb::Help:
+      return std::string(ReplayUsageLine());
+    case ReplayVerb::Start:
+      g_pending.store(1);
+      return {};
+    case ReplayVerb::Stop:
+      g_pending.store(2);
+      return {};
+    case ReplayVerb::Status:
+      return DescribeStatus(ReadReplayRuntimeStatus());
+    case ReplayVerb::List: {
+      const auto rows = ListReplayRecordings();
+      if (rows.empty()) return "Replay: no recordings yet";
+      std::string text = "Replay: " + std::to_string(rows.size()) + " recording(s):";
+      for (const auto &row : rows) text += " " + row;
+      return text;
+    }
+  }
+  return {};
+}
+
+std::vector<std::string> ListReplayRecordings() {
+  std::string directory;
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    directory = g_directory;
+  }
+  std::vector<std::pair<std::filesystem::file_time_type, std::string>> found;
+  if (directory.empty()) return {};
+  std::error_code error;
+  for (const auto &entry : std::filesystem::directory_iterator(directory, error)) {
+    if (error) break;
+    const auto &path = entry.path();
+    if (path.extension() != kExtension) continue;
+    std::error_code timeError;
+    const auto stamp = std::filesystem::last_write_time(path, timeError);
+    found.emplace_back(timeError ? std::filesystem::file_time_type{} : stamp,
+                       path.filename().string());
+  }
+  std::sort(found.begin(), found.end(),
+            [](const auto &a, const auto &b) { return a.first > b.first; });
+  std::vector<std::string> rows;
+  rows.reserve(std::min(found.size(), kMaxListed));
+  for (std::size_t i = 0; i < found.size() && i < kMaxListed; ++i) {
+    rows.push_back(found[i].second);
+  }
+  return rows;
 }
 
 }  // namespace pl::replay

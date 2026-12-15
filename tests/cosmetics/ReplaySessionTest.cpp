@@ -90,12 +90,63 @@ void aFailedStartIsRetriedOnlyAfterTheNextJoin() {
   expect(session.state() == pl::replay::ReplaySession::State::Recording, "and records");
 }
 
+// A player asking for a recording mid-world (`/replay start`) must not need the launcher's
+// auto-record switch: that switch is about joins, not about the recorder existing.
+void aManualStartWorksWithAutoRecordOff() {
+  Fake fake;
+  pl::replay::ReplaySession session(HooksFor(fake), false);
+  session.Pump(true);
+  expect(fake.starts == 0, "auto-record off means a join records nothing");
+
+  std::string error;
+  expect(session.StartNow(error), "a manual start is accepted");
+  expect(fake.starts == 1, "and installs the recorder");
+  expect(session.state() == pl::replay::ReplaySession::State::Recording, "and reports recording");
+
+  expect(!session.StartNow(error), "a second start is refused");
+  expect(fake.starts == 1, "and installs nothing");
+}
+
+void aManualStartCanBeStoppedByHandOrByLeaving() {
+  Fake fake;
+  pl::replay::ReplaySession session(HooksFor(fake), false);
+  std::string error;
+  expect(session.StartNow(error), "start");
+  expect(session.StopNow(error), "stop by hand");
+  expect(fake.stops == 1, "the recorder stopped once");
+  expect(!session.StopNow(error), "a second stop is refused");
+  expect(fake.stops == 1, "and stops nothing");
+
+  expect(session.StartNow(error), "start again");
+  session.Pump(false);
+  expect(fake.stops == 2, "leaving the world stops a manual recording too");
+  expect(session.state() == pl::replay::ReplaySession::State::Idle, "and returns to idle");
+}
+
+void aManualStartFailureIsReportedAndRetryable() {
+  Fake fake;
+  fake.startSucceeds = false;
+  pl::replay::ReplaySession session(HooksFor(fake), false);
+  std::string error;
+  expect(!session.StartNow(error), "a refused start is a failure");
+  expect(error == "no seam", "the reason is the hook's own");
+  expect(session.state() == pl::replay::ReplaySession::State::Failed, "and the state says so");
+  expect(!session.StopNow(error), "nothing is recording to stop");
+
+  fake.startSucceeds = true;
+  expect(session.StartNow(error), "the next attempt can succeed");
+  expect(session.state() == pl::replay::ReplaySession::State::Recording, "and records");
+}
+
 }  // namespace
 
 int main() {
   aDisabledSessionDoesNothing();
   aJoinStartsExactlyOneRecording();
   aFailedStartIsRetriedOnlyAfterTheNextJoin();
+  aManualStartWorksWithAutoRecordOff();
+  aManualStartCanBeStoppedByHandOrByLeaving();
+  aManualStartFailureIsReportedAndRetryable();
   std::printf("ReplaySessionTest: %d checks passed\n", checks);
   return 0;
 }

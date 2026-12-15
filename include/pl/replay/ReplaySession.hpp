@@ -29,10 +29,22 @@ class ReplaySession {
     std::function<bool(std::string &)> stop;
   };
 
-  ReplaySession(Hooks hooks, bool enabled) : hooks_(std::move(hooks)), enabled_(enabled) {}
+  ReplaySession(Hooks hooks, bool autoStart) : hooks_(std::move(hooks)), autoStart_(autoStart) {}
 
   /** Advances the machine. Safe to call every frame; only transitions act. */
   void Pump(bool inWorld);
+
+  /**
+   * Starts outside the join edge, for a player who asked mid-world (`/replay start` or the menu).
+   *
+   * <p>Refused unless the session is enabled and idle: a second start would install a second
+   * recorder, and a start while a recording is running has nothing to do. The auto-stop on leave
+   * still applies, so a manual recording ends with the world like an automatic one.
+   */
+  bool StartNow(std::string &error);
+
+  /** Stops outside the leave edge. Refused when nothing is recording. */
+  bool StopNow(std::string &error);
 
   State state() const { return state_; }
   const std::string &lastError() const { return lastError_; }
@@ -41,7 +53,8 @@ class ReplaySession {
 
  private:
   Hooks hooks_;
-  bool enabled_{false};
+  /** True when a world join starts a recording by itself (the launcher's auto-record switch). */
+  bool autoStart_{false};
   State state_{State::Idle};
   std::string lastError_;
   std::uint64_t starts_{0};

@@ -10,10 +10,8 @@
 namespace pl::replay {
 
 void ReplaySession::Pump(bool inWorld) {
-  if (!enabled_) return;
-
   if (inWorld) {
-    if (state_ != State::Idle) return;
+    if (!autoStart_ || state_ != State::Idle) return;
     std::string error;
     if (hooks_.start && hooks_.start(error)) {
       state_ = State::Recording;
@@ -43,6 +41,40 @@ void ReplaySession::Pump(bool inWorld) {
   if (state_ == State::Failed) {
     state_ = State::Idle;
   }
+}
+
+bool ReplaySession::StartNow(std::string &error) {
+  if (state_ == State::Recording) {
+    error = "a recording is already running";
+    return false;
+  }
+  if (!hooks_.start || !hooks_.start(error)) {
+    if (error.empty()) error = "the recording did not start";
+    state_ = State::Failed;
+    lastError_ = error;
+    return false;
+  }
+  state_ = State::Recording;
+  lastError_.clear();
+  ++starts_;
+  return true;
+}
+
+bool ReplaySession::StopNow(std::string &error) {
+  if (state_ != State::Recording) {
+    error = "nothing is recording";
+    return false;
+  }
+  if (!hooks_.stop || !hooks_.stop(error)) {
+    if (error.empty()) error = "the recording did not stop";
+    lastError_ = error;
+    state_ = State::Idle;
+    return false;
+  }
+  state_ = State::Idle;
+  lastError_.clear();
+  ++stops_;
+  return true;
 }
 
 }  // namespace pl::replay

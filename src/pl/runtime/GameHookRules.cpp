@@ -148,6 +148,7 @@ std::optional<GameHookSignatures> ParseHookSignatures(const nlohmann::json &rule
   auto isShowingMenuVtableIndex = ReadSizeField(rule, "isShowingMenuVtableIndex");
   auto playerRenderVtableIndex = ReadSizeField(rule, "playerRenderVtableIndex");
   auto imageLoaderSig = ReadStringField(*sigs, "imageLoaderSig");
+  auto sendToServerSig = ReadStringField(*sigs, "sendToServerSig");
 
   if (!pauseMenuDtor || !pauseMenuOpen || !hudScreenDtor || !hudScreenOpen ||
       (!isShowingMenu && !isShowingMenuVtableIndex)) {
@@ -163,6 +164,7 @@ std::optional<GameHookSignatures> ParseHookSignatures(const nlohmann::json &rule
       isShowingMenuVtableIndex,
       playerRenderVtableIndex,
       imageLoaderSig.value_or(""),
+      sendToServerSig.value_or(""),
   };
 }
 
@@ -282,6 +284,7 @@ std::optional<GameHookSignatures> LoadConfiguredGameHookSignatures() {
       append("playerRenderVtableIndex=" + std::to_string(*signatures->playerRenderVtableIndex));
     }
     if (!signatures->imageLoaderSig.empty()) append("imageLoaderSig");
+    if (!signatures->sendToServerSig.empty()) append("sendToServerSig");
     g_lastRuleSummary = summary;
   }
 

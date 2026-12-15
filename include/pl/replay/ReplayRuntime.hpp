@@ -15,6 +15,8 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace pl::replay {
 
@@ -34,14 +36,32 @@ struct ReplayRuntimeStatus {
   std::string state;      // "idle", "recording", "failed"
   std::string lastError;
   std::string lastFile;   // the most recently finished recording
+  std::string directory;  // where recordings are written; empty when unknown
   std::uint64_t accepted{0};
   std::uint64_t dropped{0};
   std::uint64_t bytes{0};
   std::uint64_t starts{0};
   std::uint64_t stops{0};
+  /** The answer to the last command the pump thread executed; see {@link replySeq}. */
+  std::string reply;
+  /** Increments with every reply, so a reader can tell a new answer from the same one again. */
+  std::uint64_t replySeq{0};
 };
 
 /** A snapshot for diagnostics. Never blocks on the pump. */
 ReplayRuntimeStatus ReadReplayRuntimeStatus();
+
+/**
+ * Runs one `/replay` line and returns the answer to show the player.
+ *
+ * <p>`start` and `stop` only queue the work and return an empty string; the outcome arrives as the
+ * status's `reply` once the pump thread has done it, because the detour cannot be installed from
+ * the thread that draws. `status`, `list` and the usage text are answered immediately. Any other
+ * line returns an empty string and must not be swallowed.
+ */
+std::string RunReplayCommand(std::string_view line);
+
+/** Finished recordings in the runtime's directory, newest first, as bare file names. */
+std::vector<std::string> ListReplayRecordings();
 
 }  // namespace pl::replay
