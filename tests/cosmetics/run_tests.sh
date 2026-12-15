@@ -150,6 +150,14 @@ compile_run ReplayArchiveTest \
   "$root/src/pl/replay/ReplayArchive.cpp" \
   "$here/ReplayArchiveTest.cpp"
 
+# The recording state machine: what enters a replay file and what is dropped. The rule that matters
+# (a packet that fails its round trip is counted and discarded, never written) lives here so it can
+# be tested with a bad packet on purpose, which a device cannot easily produce.
+compile_run ReplayRecorderTest \
+  "$root/src/pl/replay/ReplayArchive.cpp" \
+  "$root/src/pl/replay/ReplayRecorder.cpp" \
+  "$here/ReplayRecorderTest.cpp"
+
 compile_run NativeCosmeticDataTest \
   "$root/src/pl/cosmetics/NativeCosmeticData.cpp" \
   "$root/src/pl/cosmetics/NativeModelMatrix.cpp" \
