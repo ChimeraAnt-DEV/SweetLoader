@@ -174,6 +174,14 @@ compile_run PacketCodecTest \
 
 # The hook-to-recorder adapter against a real recorder writing to a real directory: unknown ids and
 # unserializable packets are refused and counted, a good packet lands in the file.
+compile_run ReplayConfigTest \
+  "$root/src/pl/replay/ReplayConfig.cpp" \
+  "$here/ReplayConfigTest.cpp"
+
+compile_run ReplaySessionTest \
+  "$root/src/pl/replay/ReplaySession.cpp" \
+  "$here/ReplaySessionTest.cpp"
+
 compile_run ReplayControllerTest \
   "$root/src/pl/replay/ReplayController.cpp" \
   "$root/src/pl/replay/PacketCapture.cpp" \
