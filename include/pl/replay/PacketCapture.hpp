@@ -11,7 +11,9 @@
  */
 
 #include <cstdint>
+#include <functional>
 #include <string_view>
+#include <utility>
 
 #include "pl/replay/PacketCodec.hpp"
 #include "pl/replay/ReplayRecorder.hpp"
@@ -27,8 +29,16 @@ class PacketCapture {
     std::uint64_t unserializable{0};
   };
 
+  /**
+   * The tick the next record lands on. Called once per packet before it is written; without one the
+   * recorder stays on tick 0 and the file has no timeline.
+   */
+  using TickSource = std::function<std::uint64_t()>;
+
   PacketCapture(Recorder &recorder, const PacketCodec &codec)
       : recorder_(recorder), codec_(codec) {}
+
+  void SetTickSource(TickSource source) { tickSource_ = std::move(source); }
 
   /**
    * Offers one intercepted packet. True when its bytes were written to the recording.
@@ -43,6 +53,7 @@ class PacketCapture {
  private:
   Recorder &recorder_;
   const PacketCodec &codec_;
+  TickSource tickSource_;
   Stats stats_{};
 };
 

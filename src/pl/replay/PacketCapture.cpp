@@ -28,6 +28,11 @@ bool PacketCapture::OnPacket(const void *packet) {
   }
 
   std::string error;
+  if (tickSource_) {
+    // A refused advance leaves the tick alone; with a monotonic source it cannot happen, and a
+    // caller that supplies a regressing clock gets the previous tick rather than a corrupt file.
+    recorder_.AdvanceTo(tickSource_(), error);
+  }
   if (!recorder_.Capture(RecordKind::Packet, payload, error)) {
     return false;
   }

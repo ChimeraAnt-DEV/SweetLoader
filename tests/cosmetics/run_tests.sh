@@ -174,6 +174,9 @@ compile_run PacketCodecTest \
 
 # The hook-to-recorder adapter against a real recorder writing to a real directory: unknown ids and
 # unserializable packets are refused and counted, a good packet lands in the file.
+compile_run TickClockTest \
+  "$here/TickClockTest.cpp"
+
 compile_run PacketCaptureTest \
   "$root/src/pl/replay/PacketCapture.cpp" \
   "$root/src/pl/replay/PacketCodec.cpp" \

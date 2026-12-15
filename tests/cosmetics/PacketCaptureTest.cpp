@@ -19,6 +19,7 @@
 #include "pl/replay/PacketCapture.hpp"
 #include "pl/replay/PacketCodec.hpp"
 #include "pl/replay/ReplayRecorder.hpp"
+#include "pl/replay/TickClock.hpp"
 
 namespace {
 
@@ -90,8 +91,21 @@ void captureWritesOnlyKnownSerializablePackets() {
 
   pl::replay::PacketCapture capture(recorder, codec);
 
+  const pl::replay::TickClock clock(1'000'000);
+  std::uint64_t nowMillis = 1'000'000;
+  capture.SetTickSource([&clock, &nowMillis] { return clock.TickAt(nowMillis); });
+
   FakePacket text{FakeVtablePointer(), 9, "text bytes"};
   expect(capture.OnPacket(&text), "a known packet is recorded");
+  expect(recorder.tick() == 0, "the first packet lands on tick 0");
+
+  nowMillis = 1'000'149;
+  expect(capture.OnPacket(&text), "a packet 149 ms later is recorded");
+  expect(recorder.tick() == 2, "149 ms is tick 2");
+
+  nowMillis = 1'000'100;
+  expect(capture.OnPacket(&text), "a packet whose clock went backwards is still recorded");
+  expect(recorder.tick() == 2, "a regressing clock leaves the tick where it was");
 
   FakePacket unknown{FakeVtablePointer(), 9999, "unknown bytes"};
   expect(!capture.OnPacket(&unknown), "an id this build has no row for is refused");
@@ -102,11 +116,11 @@ void captureWritesOnlyKnownSerializablePackets() {
   expect(!capture.OnPacket(nullptr), "a null packet is refused");
 
   const auto &stats = capture.stats();
-  expect(stats.seen == 4, "every offered packet is counted as seen");
-  expect(stats.recorded == 1, "only the good packet was recorded");
+  expect(stats.seen == 6, "every offered packet is counted as seen");
+  expect(stats.recorded == 3, "the good packets were recorded");
   expect(stats.unknownId == 1, "the unknown id is counted separately");
   expect(stats.unserializable == 1, "the empty write is counted separately");
-  expect(recorder.stats().accepted == 1, "the recorder accepted exactly one record");
+  expect(recorder.stats().accepted == 3, "the recorder accepted exactly three records");
 
   std::string outPath;
   expect(recorder.Stop(outPath, error), "the recording finishes");
