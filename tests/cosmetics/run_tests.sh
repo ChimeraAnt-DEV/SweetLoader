@@ -158,6 +158,14 @@ compile_run ReplayRecorderTest \
   "$root/src/pl/replay/ReplayRecorder.cpp" \
   "$here/ReplayRecorderTest.cpp"
 
+# The packet table (generated per game build) and the seam's rules. The table is data, so the test
+# pins what a regenerated table can break (order, uniqueness, names, sizes); the seam must ask for
+# the slots the offsets archive names and come back all-or-nothing.
+compile_run ReplayPacketTableTest \
+  "$root/src/pl/replay/PacketSeam.cpp" \
+  "$root/src/pl/replay/ReplayPacketTable.cpp" \
+  "$here/ReplayPacketTableTest.cpp"
+
 compile_run NativeCosmeticDataTest \
   "$root/src/pl/cosmetics/NativeCosmeticData.cpp" \
   "$root/src/pl/cosmetics/NativeModelMatrix.cpp" \
