@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 
 #include "pl/replay/ReplayArchive.hpp"
@@ -70,11 +71,13 @@ class Recorder {
 
   State state() const { return state_; }
   std::uint64_t tick() const { return tick_; }
-  const Stats &stats() const { return stats_; }
+  /** A snapshot: the recorder is written from the packet hook and read from the session pump. */
+  Stats stats() const;
   /** The path the next Stop will write to; stable for the life of one recording. */
-  const std::string &pendingPath() const { return pendingPath_; }
+  std::string pendingPath() const;
 
  private:
+  mutable std::mutex mutex_;
   Config config_;
   Validator validator_;
   std::unique_ptr<Writer> writer_;

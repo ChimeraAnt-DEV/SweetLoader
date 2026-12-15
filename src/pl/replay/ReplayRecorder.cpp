@@ -28,6 +28,7 @@ Recorder::Recorder(Config config, Validator validator)
     : config_(std::move(config)), validator_(std::move(validator)) {}
 
 bool Recorder::Start(std::uint64_t startUnixMillis, std::string &error) {
+  std::lock_guard<std::mutex> lock(mutex_);
   if (state_ == State::Recording || state_ == State::Paused) {
     error = "a recording is already running";
     return false;
@@ -53,6 +54,7 @@ bool Recorder::Start(std::uint64_t startUnixMillis, std::string &error) {
 }
 
 bool Recorder::AdvanceTo(std::uint64_t tick, std::string &error) {
+  std::lock_guard<std::mutex> lock(mutex_);
   if (state_ != State::Recording && state_ != State::Paused) {
     error = "no recording is running";
     return false;
@@ -68,6 +70,7 @@ bool Recorder::AdvanceTo(std::uint64_t tick, std::string &error) {
 }
 
 bool Recorder::Capture(RecordKind kind, std::string_view payload, std::string &error) {
+  std::lock_guard<std::mutex> lock(mutex_);
   if (state_ == State::Paused) {
     // A pause is deliberate, so its packets are ignored rather than counted as failures.
     error.clear();
@@ -96,18 +99,21 @@ bool Recorder::Capture(RecordKind kind, std::string_view payload, std::string &e
 }
 
 bool Recorder::Pause() {
+  std::lock_guard<std::mutex> lock(mutex_);
   if (state_ != State::Recording) return false;
   state_ = State::Paused;
   return true;
 }
 
 bool Recorder::Resume() {
+  std::lock_guard<std::mutex> lock(mutex_);
   if (state_ != State::Paused) return false;
   state_ = State::Recording;
   return true;
 }
 
 bool Recorder::Stop(std::string &outPath, std::string &error) {
+  std::lock_guard<std::mutex> lock(mutex_);
   if ((state_ != State::Recording && state_ != State::Paused) || writer_ == nullptr) {
     error = "no recording is running";
     return false;
@@ -139,6 +145,16 @@ bool Recorder::Stop(std::string &outPath, std::string &error) {
   writer_.reset();
   error.clear();
   return true;
+}
+
+Recorder::Stats Recorder::stats() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return stats_;
+}
+
+std::string Recorder::pendingPath() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return pendingPath_;
 }
 
 }  // namespace pl::replay

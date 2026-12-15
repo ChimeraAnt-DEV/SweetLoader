@@ -53,12 +53,12 @@ class ReplayController {
 
   bool recording() const { return recording_; }
   Recorder::State state() const { return recorder_.state(); }
-  const Recorder::Stats &recorderStats() const { return recorder_.stats(); }
+  Recorder::Stats recorderStats() const { return recorder_.stats(); }
   /** The capture's counters; valid after Stop, when they describe the file just written. */
   const PacketCapture::Stats &captureStats() const {
     return capture_ != nullptr ? capture_->stats() : noCapture_;
   }
-  const std::string &pendingPath() const { return recorder_.pendingPath(); }
+  std::string pendingPath() const { return recorder_.pendingPath(); }
 
  private:
   Recorder recorder_;
