@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 
+#include "pl/replay/ReplayRuntime.hpp"
 #include "pl/runtime/GameHooks.h"
 #include "pl/runtime/GameLocalPlayer.h"
 #include "pl/runtime/GamePlayerRender.h"
@@ -221,6 +222,14 @@ Java_org_chimeramc_client_preloader_PreloaderInput_nativeConfigureSignatureRules
 
   pl::runtime::ConfigureGameHooks(ToStdString(env, rulesPath),
                                   ToStdString(env, minecraftVersion));
+}
+
+JNIEXPORT void JNICALL
+Java_org_chimeramc_client_preloader_PreloaderInput_nativeConfigureReplay(JNIEnv *env,
+                                                                        jclass clazz,
+                                                                        jstring configPath) {
+  (void)clazz;
+  pl::replay::ConfigureReplayRuntime(ToStdString(env, configPath));
 }
 
 JNIEXPORT void JNICALL

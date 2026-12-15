@@ -40,6 +40,7 @@ bool g_configured = false;
 bool g_enabled = false;
 std::uint64_t g_starts = 0;
 std::uint64_t g_stops = 0;
+std::string g_configPath;
 
 // Owned by the pump thread once it starts; the packet hook holds a raw capture pointer that lives
 // inside the controller, and the controller is never destroyed while the hook is installed.
@@ -86,10 +87,23 @@ void PumpLoop() {
 
 }  // namespace
 
+void ConfigureReplayRuntime(std::string configPath) {
+  std::lock_guard<std::mutex> lock(g_statusMutex);
+  g_configPath = std::move(configPath);
+}
+
 void StartReplayRuntime() {
   std::call_once(g_started, [] {
-    const char *path = std::getenv("CARAMEL_REPLAY_CONFIG");
-    if (path == nullptr || *path == '\0') {
+    std::string path;
+    {
+      std::lock_guard<std::mutex> lock(g_statusMutex);
+      path = g_configPath;
+    }
+    if (path.empty()) {
+      const char *fromEnv = std::getenv("CARAMEL_REPLAY_CONFIG");
+      if (fromEnv != nullptr) path = fromEnv;
+    }
+    if (path.empty()) {
       sweetLoaderLogger.info("Replay: no recording requested for this launch");
       return;
     }

@@ -18,6 +18,13 @@
 
 namespace pl::replay {
 
+/**
+ * Tells the runtime where the launcher's note is. Called from the launcher before the game
+ * libraries load, in the same process; `StartReplayRuntime` falls back to `CARAMEL_REPLAY_CONFIG`
+ * when this was never called.
+ */
+void ConfigureReplayRuntime(std::string configPath);
+
 /** Starts the runtime. Idempotent; safe to call from the hook install path. */
 void StartReplayRuntime();
 
