@@ -166,6 +166,12 @@ compile_run ReplayPacketTableTest \
   "$root/src/pl/replay/ReplayPacketTable.cpp" \
   "$here/ReplayPacketTableTest.cpp"
 
+# The packet codec: slot dispatch, stream setup, and the rule that a short or overflowing read is a
+# failure. The fake packet stands in for a game object, which cannot exist off-device.
+compile_run PacketCodecTest \
+  "$root/src/pl/replay/PacketCodec.cpp" \
+  "$here/PacketCodecTest.cpp"
+
 compile_run NativeCosmeticDataTest \
   "$root/src/pl/cosmetics/NativeCosmeticData.cpp" \
   "$root/src/pl/cosmetics/NativeModelMatrix.cpp" \

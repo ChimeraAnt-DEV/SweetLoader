@@ -26,4 +26,19 @@ PL_EXPORT uintptr_t resolveVtableFunction(std::string_view typeInfoName,
                                           size_t slot,
                                           std::string_view moduleName);
 
+/**
+ * @brief Resolves the address of a class's primary vtable (its address point).
+ *
+ * A replay needs this for the stream types: `BinaryStream` and `ReadOnlyBinaryStream` are
+ * constructed on the stack without running their constructors, so the vptr has to be written by
+ * hand. Resolving the vtable is the only way to get it without calling a constructor whose symbol
+ * may not be exported.
+ *
+ * @param typeInfoName Itanium RTTI typeinfo-name object symbol or its stored name string.
+ * @param moduleName Loaded library name or path.
+ * @return The vtable address, or 0 when it cannot be resolved.
+ */
+PL_EXPORT uintptr_t resolveVtable(std::string_view typeInfoName,
+                                  std::string_view moduleName);
+
 } // namespace pl::memory

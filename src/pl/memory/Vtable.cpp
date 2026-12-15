@@ -148,29 +148,11 @@ uintptr_t readVtableSlot(uintptr_t dataRelRo, size_t dataRelRoSize,
 
 uintptr_t findPrimaryVtableSlot(uintptr_t dataRelRo, size_t dataRelRoSize,
                                 uintptr_t typeInfo, size_t slot) {
-  if (dataRelRoSize < sizeof(uintptr_t) * 3) {
+  const size_t offset = findPrimaryVtableOffset(dataRelRo, dataRelRoSize, typeInfo);
+  if (offset == 0) {
     return 0;
   }
-
-  for (size_t offset = sizeof(uintptr_t); canReadPointer(dataRelRoSize, offset);
-       offset += sizeof(uintptr_t)) {
-    if (readPointer(dataRelRo, offset) != typeInfo) {
-      continue;
-    }
-
-    const uintptr_t offsetToTop =
-        readPointer(dataRelRo, offset - sizeof(uintptr_t));
-    if (offsetToTop != 0) {
-      continue;
-    }
-
-    if (const uintptr_t slotValue =
-            readVtableSlot(dataRelRo, dataRelRoSize, offset, slot)) {
-      return slotValue;
-    }
-  }
-
-  return 0;
+  return readVtableSlot(dataRelRo, dataRelRoSize, offset, slot);
 }
 
 } // namespace
@@ -238,6 +220,46 @@ uintptr_t resolveVtableFunction(std::string_view typeInfoName, size_t slot,
   sweetLoaderLogger.debug("resolveVtableFunction({}, slot {}) -> {:#x} in {}",
                         normalizedName, slot, resolved, module);
   return resolved;
+}
+
+uintptr_t resolveVtable(std::string_view typeInfoName, std::string_view moduleName) {
+  if (typeInfoName.empty() || moduleName.empty()) {
+    return 0;
+  }
+  const std::string_view normalizedName = normalizeTypeInfoName(typeInfoName);
+  if (normalizedName.empty()) {
+    return 0;
+  }
+
+  ensureGlossInitialized();
+
+  size_t rodataSize = 0;
+  const uintptr_t rodata = GlossGetLibSection(moduleName.data(), ".rodata", &rodataSize);
+  if (!rodata || rodataSize == 0) {
+    return 0;
+  }
+  const std::string name(normalizedName);
+  const uintptr_t typeName = findBytes(rodata, rodataSize, name.c_str(), name.size() + 1);
+  if (!typeName) {
+    return 0;
+  }
+
+  size_t dataRelRoSize = 0;
+  const uintptr_t dataRelRo =
+      GlossGetLibSection(moduleName.data(), ".data.rel.ro", &dataRelRoSize);
+  if (!dataRelRo || dataRelRoSize == 0) {
+    return 0;
+  }
+  const uintptr_t typeInfo = findTypeInfo(dataRelRo, dataRelRoSize, typeName);
+  if (!typeInfo) {
+    return 0;
+  }
+
+  const size_t offset = findPrimaryVtableOffset(dataRelRo, dataRelRoSize, typeInfo);
+  if (offset == 0) {
+    return 0;
+  }
+  return dataRelRo + offset + sizeof(uintptr_t);
 }
 
 namespace {

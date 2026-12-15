@@ -47,6 +47,7 @@ set(SWEETLOADER_SOURCES
         src/pl/replay/ReplayPacketTable.cpp
         src/pl/replay/PacketSeam.cpp
         src/pl/replay/PacketSeamDevice.cpp
+        src/pl/replay/PacketCodec.cpp
         src/pl/cosmetics/geometry/BedrockModelParser.cpp
         src/pl/cosmetics/NativeModelMatrix.cpp
         src/pl/cosmetics/NativeCosmeticData.cpp
