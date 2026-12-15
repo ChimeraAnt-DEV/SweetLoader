@@ -172,6 +172,16 @@ compile_run PacketCodecTest \
   "$root/src/pl/replay/PacketCodec.cpp" \
   "$here/PacketCodecTest.cpp"
 
+# The hook-to-recorder adapter against a real recorder writing to a real directory: unknown ids and
+# unserializable packets are refused and counted, a good packet lands in the file.
+compile_run PacketCaptureTest \
+  "$root/src/pl/replay/PacketCapture.cpp" \
+  "$root/src/pl/replay/PacketCodec.cpp" \
+  "$root/src/pl/replay/ReplayPacketTable.cpp" \
+  "$root/src/pl/replay/ReplayRecorder.cpp" \
+  "$root/src/pl/replay/ReplayArchive.cpp" \
+  "$here/PacketCaptureTest.cpp"
+
 compile_run NativeCosmeticDataTest \
   "$root/src/pl/cosmetics/NativeCosmeticData.cpp" \
   "$root/src/pl/cosmetics/NativeModelMatrix.cpp" \
