@@ -1024,8 +1024,10 @@ void RenderMenu(MenuState &s, const MenuActions &actions, ImVec2 display) {
                    ImGuiWindowFlags_NoScrollWithMouse);
   // The panel is free-floating: the player can drag it by its header, and the offset is clamped so
   // the whole panel stays reachable on the display.
-  const float baseX = (display.x - kSize.x) * 0.5f;
-  const float baseY = (display.y - kSize.y) * 0.5f;
+  // Never negative: a display smaller than the panel would otherwise place it off the top-left
+  // corner, where the header (and its close button) is unreachable.
+  const float baseX = std::max(0.0f, (display.x - kSize.x) * 0.5f);
+  const float baseY = std::max(0.0f, (display.y - kSize.y) * 0.5f);
   const float limitX = std::max(0.0f, baseX);
   const float limitY = std::max(0.0f, baseY);
   s.dragOffsetX = std::max(-limitX, std::min(limitX, s.dragOffsetX));
@@ -1038,8 +1040,7 @@ void RenderMenu(MenuState &s, const MenuActions &actions, ImVec2 display) {
   // The Controller tab disappears the moment the pad does, so a stale selection must not leave the
   // menu on a tab that no longer exists.
   if (!s.controllerConnected && s.tab == MenuTab::Controller) s.tab = MenuTab::Mods;
-  // Controller: the shoulder buttons cycle the visible tabs. The Replay tab is a notice only, so it
-  // is skipped rather than landed on.
+  // Controller: the shoulder buttons cycle the visible tabs.
   if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)) {
     const int dir = ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) ? 1 : -1;
     const std::vector<MenuTab> tabs = VisibleTabs(s);
@@ -1048,16 +1049,12 @@ void RenderMenu(MenuState &s, const MenuActions &actions, ImVec2 display) {
     for (int i = 0; i < n; ++i) {
       if (tabs[static_cast<std::size_t>(i)] == s.tab) idx = i;
     }
-    int t = idx;
-    do {
-      t = (t + dir + n) % n;
-    } while (tabs[static_cast<std::size_t>(t)] == MenuTab::Replay);
-    s.tab = tabs[static_cast<std::size_t>(t)];
+    s.tab = tabs[static_cast<std::size_t>((idx + dir + n) % n)];
   }
   Header(o, s, actions);
   switch (s.tab) {
   case MenuTab::Mods: ModsTab(o, display, s, actions); break;
-  case MenuTab::Replay: s.tab = MenuTab::Mods; ModsTab(o, display, s, actions); break;
+  case MenuTab::Replay: ReplayTab(o, s); break;
   case MenuTab::Cosmetics: StudioTab(o, s, actions); break;
   case MenuTab::Voice: VoiceTab(o, s); break;
   case MenuTab::Controller: ControllerTab(o, s, actions); break;
