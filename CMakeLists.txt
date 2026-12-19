@@ -61,6 +61,7 @@ set(SWEETLOADER_SOURCES
         src/pl/cosmetics/NativeCosmeticData.cpp
         src/pl/cosmetics/NativeCosmeticContext.cpp
         src/pl/cosmetics/NativeRenderHook.cpp
+        src/pl/cosmetics/BoneProbe.cpp
         src/pl/cosmetics/animation/AnimationSolver.cpp
         src/pl/cosmetics/animation/AnimationJni.cpp
         src/pl/cosmetics/network/CosmeticSocketProtocol.cpp
