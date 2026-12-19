@@ -13,6 +13,7 @@ typedef int32_t jint;
 typedef int64_t jlong;
 typedef uint8_t jbyte;
 typedef float jfloat;
+typedef double jdouble;
 typedef int32_t jsize;
 typedef uint8_t jboolean;
 typedef void *jobject;
@@ -70,6 +71,9 @@ struct JNIEnv {
   jfloatArray NewFloatArray(jsize) { return static_cast<jfloatArray>(jnistub::refs().make()); }
 
   void SetObjectArrayElement(jobjectArray, jsize, jobject) {}
+  /** The real header's throwable check; the shim never has a pending exception. */
+  jint ExceptionCheck() { return JNI_FALSE; }
+  void ExceptionClear() {}
   void DeleteLocalRef(jobject ref) { jnistub::refs().drop(ref); }
 
   const char *GetStringUTFChars(jstring, jboolean *) { return ""; }

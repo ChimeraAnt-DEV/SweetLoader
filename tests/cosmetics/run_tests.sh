@@ -265,6 +265,10 @@ compile_run MenuFilterTest \
 # testing, drag-to-scroll and the slider's mapping are the parts of the menu a screenshot cannot
 # verify and a device is not needed to check: an ImGui frame builds its draw lists in memory.
 # `--dump` also writes the Mods tab as an image, so the layout can be looked at off-device.
+# The Replay tab reads pl::replay's three menu-facing functions; ReplayRuntime.cpp drags in Logger
+# (android/log.h + fmt) and the session stack, so the layout test links MenuReplayStub.cpp instead.
+# The runtime's own behaviour is covered by ReplayRuntimeTest / ReplayCommandTest /
+# ReplayControllerTest / ReplayRoundTripTest, which link the real translation units.
 echo "== MenuLayoutTest =="
 "$cxx" -std=c++20 -O1 -g -w -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS \
   -I"$root/third_party/imgui" -I"$root/include" -I"$root/src" \
@@ -277,6 +281,7 @@ echo "== MenuLayoutTest =="
   "$root/src/pl/menu/MenuRender.cpp" \
   "$root/src/pl/menu/MenuFilter.cpp" \
   "$root/src/pl/menu/MenuMerge.cpp" \
+  "$here/MenuReplayStub.cpp" \
   "$here/MenuLayoutTest.cpp" \
   -o "$work/MenuLayoutTest"
 "$work/MenuLayoutTest"
