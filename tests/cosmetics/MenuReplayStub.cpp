@@ -31,4 +31,6 @@ std::string RunReplayCommand(std::string_view) { return {}; }
 
 std::vector<std::string> ListReplayRecordings() { return {}; }
 
+bool DeleteReplayRecording(std::string_view) { return false; }
+
 }  // namespace pl::replay

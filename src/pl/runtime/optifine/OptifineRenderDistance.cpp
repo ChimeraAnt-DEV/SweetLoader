@@ -36,6 +36,9 @@ int gLastFps = 0;
 // Set by the item handler: the governor only samples while the item is on, so a disabled item
 // costs one relaxed load per presented frame instead of a lock.
 std::atomic_bool gGovernorEnabled{false};
+// The previous present timestamp, at file scope so a reconfigure can clear it. A function-static
+// could not be reset, so the first delta after a pause/resume or a reconfigure could be stale.
+std::atomic<long long> gLastPresentUs{0};
 
 struct Registrar {
   Registrar() {
@@ -83,8 +86,7 @@ int SampleOptifineRenderDistance(int fps, long long nowMs) {
  */
 void NotePresentFrame(long long nowUs) {
   if (!gGovernorEnabled.load(std::memory_order_relaxed)) return;
-  static std::atomic<long long> lastUs{0};
-  const long long previous = lastUs.exchange(nowUs, std::memory_order_relaxed);
+  const long long previous = gLastPresentUs.exchange(nowUs, std::memory_order_relaxed);
   if (previous <= 0 || nowUs <= previous) return;
   const long long deltaUs = nowUs - previous;
   // A frame interval, not a pause: the first present after a resume, a loading screen or a
@@ -105,6 +107,7 @@ void ConfigureOptifineRenderDistance(int minDistance, int maxDistance, int fpsTh
   gConfig.stepSize = stepSize;
   gConfig.minDwellMs = minDwellMs;
   gState = RenderDistanceState{};
+  gLastPresentUs.store(0, std::memory_order_relaxed);
 }
 
 /** @brief The number of accepted render-distance changes so far. */
