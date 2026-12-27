@@ -166,3 +166,7 @@ private:
  * @brief Shared logger used by the sweetloader runtime itself.
  */
 inline auto &sweetLoaderLogger = pl::log::Logger::getOrCreate("SweetLoader");
+
+/// Alias used by the shared `src/pl/menu` sources, so they stay byte-identical across the two
+/// preloaders; each crate points it at its own runtime logger.
+inline auto &plRuntimeLogger = sweetLoaderLogger;
