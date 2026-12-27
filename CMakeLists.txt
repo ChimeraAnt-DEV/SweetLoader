@@ -43,6 +43,7 @@ set(SWEETLOADER_SOURCES
         src/pl/memory/SignatureScanCache.cpp
         src/pl/memory/Vtable.cpp
         src/pl/replay/ReplayArchive.cpp
+        src/pl/replay/CameraPath.cpp
         src/pl/replay/ReplayRecorder.cpp
         src/pl/replay/ReplayPacketTable.cpp
         src/pl/replay/PacketSeam.cpp
