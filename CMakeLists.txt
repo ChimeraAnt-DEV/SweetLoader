@@ -44,7 +44,9 @@ set(SWEETLOADER_SOURCES
         src/pl/memory/Vtable.cpp
         src/pl/replay/Crpl2Archive.cpp
         src/pl/replay/Crpl2Playback.cpp
+        src/pl/replay/Crpl2Player.cpp
         src/pl/replay/Crpl2Reader.cpp
+        src/pl/replay/PacketSeamDispatcher.cpp
         src/pl/replay/ReplayArchive.cpp
         src/pl/replay/CameraPath.cpp
         src/pl/replay/ReplayRecorder.cpp
