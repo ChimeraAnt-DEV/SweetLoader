@@ -165,6 +165,7 @@ compile_run ReplayRecorderTest \
   "$root/src/pl/replay/ReplayPacketTable.cpp" \
   "$root/src/pl/replay/Crpl2Archive.cpp" \
   "$root/src/pl/replay/ReplayRecorder.cpp" \
+  "$root/src/pl/replay/Crpl2WorldRecords.cpp" \
   "$here/ReplayRecorderTest.cpp"
 
 # The packet table (generated per game build) and the seam's rules. The table is data, so the test
@@ -205,6 +206,7 @@ compile_run ReplayControllerTest \
   "$root/src/pl/replay/ReplayRecorder.cpp" \
   "$root/src/pl/replay/ReplayArchive.cpp" \
   "$root/src/pl/replay/Crpl2Archive.cpp" \
+  "$root/src/pl/replay/Crpl2WorldRecords.cpp" \
   "$here/ReplayControllerTest.cpp"
 
 compile_run ReplayRoundTripTest \
@@ -214,6 +216,7 @@ compile_run ReplayRoundTripTest \
   "$root/src/pl/replay/ReplayRecorder.cpp" \
   "$root/src/pl/replay/ReplayArchive.cpp" \
   "$root/src/pl/replay/Crpl2Archive.cpp" \
+  "$root/src/pl/replay/Crpl2WorldRecords.cpp" \
   "$here/ReplayRoundTripTest.cpp"
 
 compile_run TickClockTest \
@@ -226,6 +229,7 @@ compile_run PacketCaptureTest \
   "$root/src/pl/replay/ReplayRecorder.cpp" \
   "$root/src/pl/replay/ReplayArchive.cpp" \
   "$root/src/pl/replay/Crpl2Archive.cpp" \
+  "$root/src/pl/replay/Crpl2WorldRecords.cpp" \
   "$here/PacketCaptureTest.cpp"
 
 compile_run NativeCosmeticDataTest \
