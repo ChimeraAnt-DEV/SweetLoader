@@ -73,7 +73,7 @@ void seamAsksForTheVerifiedSlots() {
   const pl::replay::PacketSeam seam =
       pl::replay::ResolvePacketSeamWith(&StubResolver, "libminecraftpe.so");
 
-  expect(std::string_view(g_askedType) == "19ClientNetworkHandler",
+  expect(std::string_view(g_askedType) == "20ClientNetworkHandler",
          "the seam resolves the ClientNetworkHandler RTTI name");
   expect(pl::replay::HandleSlot() == 30, "handle is slot 30 on the verified build");
   expect(pl::replay::DeserializeSlot() == 92, "deserialize is slot 92 on the verified build");
